@@ -90,9 +90,10 @@ final class BlockNode: ElementNode {
         return next
     }
 
+    // A legacy toggle looks like a bullet, so the next item is a real one.
     private var continuationKind: FlatBlock.Kind {
         guard let style = textStyle, style.continuesOnEnter else { return Self.textKind }
-        return .text(style: style.raw)
+        return .text(style: (style == .toggle ? .bulleted : style).raw)
     }
 
     private enum CodingKeys: String, CodingKey {
