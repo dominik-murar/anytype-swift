@@ -23,7 +23,11 @@ extension FlatDocument {
             case let .setStyle(id, style):
                 content[id]?.kind = .text(style: style)
             case let .setChecked(id, checked):
-                content[id]?.checked = checked
+                if title?.id == id {
+                    title?.checked = checked
+                } else {
+                    content[id]?.checked = checked
+                }
             case let .setColor(id, color):
                 content[id]?.color = color
             case let .setBackground(id, color):

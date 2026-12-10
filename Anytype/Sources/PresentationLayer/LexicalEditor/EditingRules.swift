@@ -6,16 +6,16 @@ import Services
 /// locked, and Enter and backspace behave the way block editors do.
 enum EditingRules {
     /// The rules live as long as the editor, so their removal handlers aren't kept.
-    static func register(on editor: Editor) {
+    /// `toTitle` moves the caret up into the page title, which lives outside Lexical.
+    static func register(on editor: Editor, toTitle: @escaping () -> Void) {
         _ = editor.addNodeTransform(nodeType: .paragraph, transform: adoptParagraph)
         _ = editor.addNodeTransform(nodeType: BlockNode.nodeType, transform: checkBlock)
-        _ = editor.addNodeTransform(nodeType: TitleNode.nodeType, transform: checkTitle)
         for command: CommandType in [.insertText, .insertParagraph, .paste, .cut, .deleteCharacter, .deleteWord, .deleteLine] {
             _ = editor.registerCommand(type: command, listener: { _ in (try? BlockFolding.reveal()) ?? false }, priority: .Critical)
         }
         _ = editor.registerCommand(type: .insertText, listener: { handleEnter($0) }, priority: .High)
         _ = editor.registerCommand(type: .insertParagraph, listener: { _ in handleEnter("\n") }, priority: .High)
-        _ = editor.registerCommand(type: .deleteCharacter, listener: { _ in handleBackspace() }, priority: .High)
+        _ = editor.registerCommand(type: .deleteCharacter, listener: { _ in handleBackspace(toTitle: toTitle) }, priority: .High)
     }
 
     // MARK: Transforms
@@ -82,13 +82,6 @@ enum EditingRules {
         }
     }
 
-    /// The title stays the first node. A copy of it pasted elsewhere becomes a text block.
-    private static func checkTitle(_ node: Node) throws {
-        guard let title = node as? TitleNode, title.isAttached(), title.getIndexWithinParent() != 0 || title.blockId.isEmpty else { return }
-        let block = BlockNode(blockId: BlockIdGenerator.mint(), kind: BlockNode.textKind)
-        _ = try title.replace(replaceWith: block, includeChildren: true)
-    }
-
     // MARK: Enter
 
     private static func handleEnter(_ payload: Any?) -> Bool {
@@ -100,10 +93,6 @@ enum EditingRules {
                 try selection.insertText("")
             }
             guard let element = try selection.anchor.getNode().getTopLevelElement() else { return false }
-            if let title = element as? TitleNode {
-                try enterFromTitle(title)
-                return true
-            }
             if let block = element as? BlockNode, block.isEmpty(), block.textStyle?.continuesOnEnter == true {
                 try endList(block)
                 return true
@@ -114,14 +103,20 @@ enum EditingRules {
         return false
     }
 
-    /// Enter in the title goes to the first body block, adding an empty one unless it's already there.
-    private static func enterFromTitle(_ title: TitleNode) throws {
-        if let next = title.getNextSibling() as? BlockNode, next.isEmpty(), !next.kind.isOpaque {
-            _ = try next.selectStart()
+    /// Return in the title goes to the first body block, adding an empty one unless it's already there.
+    /// Must run inside `editor.update`.
+    static func enterBodyFromTitle() throws {
+        guard let root = getRoot() else { return }
+        if let first = root.getFirstChild() as? BlockNode, first.isEmpty(), !first.kind.isOpaque {
+            _ = try first.selectStart()
             return
         }
         let block = BlockNode(blockId: BlockIdGenerator.mint(), kind: BlockNode.textKind)
-        _ = try title.insertAfter(nodeToInsert: block)
+        if let first = root.getFirstChild() {
+            _ = try first.insertBefore(nodeToInsert: block)
+        } else {
+            try root.append([block])
+        }
         _ = try block.selectStart()
     }
 
@@ -136,16 +131,16 @@ enum EditingRules {
 
     // MARK: Backspace
 
-    private static func handleBackspace() -> Bool {
+    private static func handleBackspace(toTitle: () -> Void) -> Bool {
         guard let selection = try? getSelection() as? RangeSelection, selection.isCollapsed(),
               let block = blockAtStart(selection) else { return false }
-        return (try? backspaceAtStart(of: block)) ?? false
+        return (try? backspaceAtStart(of: block, toTitle: toTitle)) ?? false
     }
 
     /// Backspace at the start of a block, checked in order: a styled block turns into text, an indented one
-    /// outdents, and nothing merges into the title or into a non-text block. Otherwise Lexical merges the block
-    /// into the one above, which keeps the upper block's id.
-    private static func backspaceAtStart(of block: BlockNode) throws -> Bool {
+    /// outdents, the first block hands the caret to the title, and nothing merges into a non-text block. Otherwise
+    /// Lexical merges the block into the one above, which keeps the upper block's id.
+    private static func backspaceAtStart(of block: BlockNode, toTitle: () -> Void) throws -> Bool {
         let previous = block.getPreviousSibling() as? ElementNode
         if block.kind.isOpaque {
             _ = try previous?.selectEnd()
@@ -159,9 +154,18 @@ enum EditingRules {
             _ = try block.setIndent(block.getIndent() - 1)
             return true
         }
-        guard let previous, previous is TitleNode || (previous as? BlockNode)?.kind.isOpaque == true else { return false }
-        // Into the title or onto a non-text block: an empty block goes away, otherwise the caret just moves up.
-        // On a non-text block, the next backspace then deletes it.
+        guard let previous else {
+            // The title is a separate field, so nothing merges into it: an empty first block goes away.
+            if block.isEmpty(), let next = block.getNextSibling() as? ElementNode {
+                try block.remove()
+                _ = try next.selectStart()
+            }
+            toTitle()
+            return true
+        }
+        guard (previous as? BlockNode)?.kind.isOpaque == true else { return false }
+        // Onto a non-text block: an empty block goes away, otherwise the caret just moves up. The next backspace
+        // then deletes the non-text block.
         if block.isEmpty() {
             try block.remove()
         }

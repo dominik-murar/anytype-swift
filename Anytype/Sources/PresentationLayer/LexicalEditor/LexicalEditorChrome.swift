@@ -53,6 +53,8 @@ enum EditorCommand {
 @MainActor @Observable
 final class LexicalEditorChrome {
     var isEditing = false
+    /// The caret is in the title, which the ribbon and undo don't act on.
+    var isEditingTitle = false
     var canUndo = false
     var canRedo = false
     var isFormatPanelShown = false

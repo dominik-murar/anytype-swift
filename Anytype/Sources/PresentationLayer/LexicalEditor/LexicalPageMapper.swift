@@ -6,32 +6,21 @@ import UIKit
 /// Converts between the flat page and Lexical nodes. Must run inside `editor.update` (render, restore) or
 /// `editorState.read` (read, caret).
 enum LexicalPageMapper {
-    /// Replaces the whole editor content with the page.
-    static func render(_ document: FlatDocument) throws {
+    /// Replaces the whole editor content with the page's body. The title lives in the page header.
+    static func render(_ blocks: [FlatBlock]) throws {
         guard let root = getRoot() else { return }
         try root.getChildren().forEach { try $0.remove() }
-        if let title = document.title {
-            let node = TitleNode(blockId: title.id)
-            try node.append(try textNodes(text: title.text, marks: title.marks))
-            try root.append([node])
-        }
-        try root.append(nodes(document.blocks))
+        try root.append(nodes(blocks))
     }
 
-    /// The page as the editor holds it now.
-    static func read(anchorId: String) -> FlatDocument {
-        var title: FlatBlock?
+    /// The body as the editor holds it now.
+    static func readBlocks() -> [FlatBlock] {
         var blocks: [FlatBlock] = []
-        for child in getRoot()?.getChildren() ?? [] {
-            if let node = child as? TitleNode {
-                let content = Runs.join(runs(in: node))
-                title = FlatBlock(id: node.blockId, kind: .text(style: BlockText.Style.title.raw), text: content.text, marks: content.marks)
-            } else if let node = child as? BlockNode {
-                blocks.append(flatBlock(node))
-                blocks += node.folded
-            }
+        for case let node as BlockNode in getRoot()?.getChildren() ?? [] {
+            blocks.append(flatBlock(node))
+            blocks += node.folded
         }
-        return FlatDocument(anchorId: anchorId, title: title, blocks: blocks)
+        return blocks
     }
 
     static func flatBlock(_ node: BlockNode) -> FlatBlock {
@@ -71,7 +60,7 @@ enum LexicalPageMapper {
         guard let selection = try? getSelection() as? RangeSelection,
               let node = try? selection.focus.getNode(),
               let block = node.getTopLevelElement() else { return nil }
-        let blockId = (block as? BlockNode)?.blockId ?? (block as? TitleNode)?.blockId ?? ""
+        let blockId = (block as? BlockNode)?.blockId ?? ""
         let focus = selection.focus
         var offset = 0
         if focus.type == .text {
@@ -179,7 +168,7 @@ enum LexicalPageMapper {
     }
 
     private static func blockId(of node: Node) -> String? {
-        (node as? BlockNode)?.blockId ?? (node as? TitleNode)?.blockId
+        (node as? BlockNode)?.blockId
     }
 }
 

@@ -80,7 +80,7 @@ enum BlockFolding {
     }
 
     private static func fold(_ owner: BlockNode) throws {
-        let page = LexicalPageMapper.read(anchorId: "").blocks
+        let page = LexicalPageMapper.readBlocks()
         guard let index = page.firstIndex(where: { $0.id == owner.blockId }) else { return }
         let hidden = Array(page[section(of: index, in: page)])
         guard !hidden.isEmpty else { return }

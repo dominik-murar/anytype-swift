@@ -64,9 +64,14 @@ public enum Diff {
 
     private static func updateOps(old: FlatDocument, new: FlatDocument, oldBlocks: [String: FlatBlock]) -> [BlockOp] {
         var ops: [BlockOp] = []
-        if let title = new.title, let oldTitle = old.title, title.id == oldTitle.id,
-           title.text != oldTitle.text || title.marks != oldTitle.marks {
-            ops.append(.setText(id: title.id, text: title.text, marks: title.marks))
+        if let title = new.title, let oldTitle = old.title, title.id == oldTitle.id {
+            if title.text != oldTitle.text || title.marks != oldTitle.marks {
+                ops.append(.setText(id: title.id, text: title.text, marks: title.marks))
+            }
+            // A todo page's checkbox is its title's.
+            if title.checked != oldTitle.checked {
+                ops.append(.setChecked(id: title.id, checked: title.checked))
+            }
         }
         for block in new.blocks {
             guard let before = oldBlocks[block.id] else { continue }

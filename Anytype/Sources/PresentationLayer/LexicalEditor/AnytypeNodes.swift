@@ -108,33 +108,6 @@ final class BlockNode: ElementNode {
     }
 }
 
-/// The page title: always the first node, only ever sends its text.
-final class TitleNode: ElementNode {
-    static let nodeType = NodeType(rawValue: "anytypeTitle")
-
-    private(set) var blockId: String
-
-    init(blockId: String, key: NodeKey? = nil) {
-        self.blockId = blockId
-        super.init(key)
-    }
-
-    required init(from decoder: any Decoder) throws {
-        blockId = ""
-        try super.init(from: decoder)
-    }
-
-    override class func getType() -> NodeType { nodeType }
-
-    override func clone() -> Self {
-        Self(blockId: blockId, key: key)
-    }
-
-    override func getAttributedStringAttributes(theme: Theme) -> [NSAttributedString.Key: Any] {
-        BlockAppearance.titleAttributes(noteFont: theme.writingFont)
-    }
-}
-
 private extension Theme {
     var writingFont: NoteFont { (self as? NoteTheme)?.noteFont ?? .standard }
 }

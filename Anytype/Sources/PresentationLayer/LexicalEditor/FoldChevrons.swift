@@ -37,7 +37,7 @@ final class FoldChevrons {
 
     private func wanted() -> [Chevron] {
         (try? editor.getEditorState().read {
-            let page = LexicalPageMapper.read(anchorId: "").blocks
+            let page = LexicalPageMapper.readBlocks()
             let folded = Set((getRoot()?.getChildren() ?? []).compactMap { child in
                 (child as? BlockNode).flatMap { $0.folded.isEmpty ? nil : $0.blockId }
             })

@@ -15,7 +15,7 @@ struct LexicalTopBar: View {
         HStack(spacing: 10) {
             GlassIconButton(symbol: "chevron.left", label: "Back", action: back)
             Spacer()
-            if showsEditingButtons {
+            if showsEditingButtons, !chrome.isEditingTitle {
                 HStack(spacing: 0) {
                     BarIcon(symbol: "arrow.uturn.backward", label: "Undo") { chrome.run(.undo) }.disabled(!chrome.canUndo)
                     BarIcon(symbol: "arrow.uturn.forward", label: "Redo") { chrome.run(.redo) }.disabled(!chrome.canRedo)
@@ -99,7 +99,7 @@ struct LexicalBottomBar: View {
             } else if let query = chrome.mentionQuery {
                 LexicalMentionCard(chrome: chrome, query: query)
             } else if chrome.isEditing {
-                ribbon
+                if !chrome.isEditingTitle { ribbon }
             } else {
                 HStack {
                     if chrome.readonlyReason == nil {

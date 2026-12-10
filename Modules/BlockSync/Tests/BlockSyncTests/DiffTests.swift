@@ -19,6 +19,14 @@ struct DiffTests {
         #expect(Diff.ops(from: old, to: new) == [.setText(id: "title", text: "Drafts", marks: [])])
     }
 
+    @Test func tickingATodoPageTicksItsTitle() {
+        let old = page([block("a")], title: "Buy milk")
+        var new = old
+        new.title?.checked = true
+        #expect(Diff.ops(from: old, to: new) == [.setChecked(id: "title", checked: true)])
+        #expect(old.applying(Diff.ops(from: old, to: new)) == new)
+    }
+
     @Test func enterInTheMiddleSplitsWithoutSplitRequest() {
         let old = page([block("a", "helloworld"), block("b", "next")])
         let tail = block("n", "world")

@@ -140,7 +140,7 @@ enum BlockCommands {
         }
     }
 
-    /// Deletes the caret's block; the caret goes to the end of the block above, or the title for the first one.
+    /// Deletes the caret's block; the caret goes to the end of the block above.
     /// Blocks nested under it move up a level, as when it's backspaced away.
     static func deleteBlock(in editor: Editor) {
         try? editor.update {
@@ -152,7 +152,6 @@ enum BlockCommands {
         }
     }
 
-    /// The title has no formatting, so it's left alone.
     static func toggleFormat(_ format: TextFormatType, in editor: Editor) {
         try? editor.update {
             guard let selection = try getSelection() as? RangeSelection,

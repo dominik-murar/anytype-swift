@@ -1,5 +1,6 @@
 import AnytypeCore
 import BlockSync
+import Combine
 import EditorHistoryPlugin
 @preconcurrency import Lexical
 import OSLog
@@ -15,6 +16,7 @@ struct LexicalEditorView: View {
     @State private var settingsOutput: LexicalSettingsOutput
     @State private var globalSearch: GlobalSearchModuleData?
     @State private var linkPicker: LinkToObjectSearchModuleData?
+    @State private var typePicker: TypePickerRequest?
     @State private var showsLegacyEditor = false
     @Environment(\.dismiss) private var dismiss
 
@@ -43,6 +45,12 @@ struct LexicalEditorView: View {
             .sheet(isPresented: $showsLegacyEditor) { LegacyEditorPageView(data: data, output: output, showHeader: true).ignoresSafeArea() }
             .sheet(item: $globalSearch) { GlobalSearchView(data: $0) }
             .sheet(item: $linkPicker) { LinkToObjectSearchView(data: $0) { output?.showEditorScreen(data: $0) } }
+            .sheet(item: $typePicker) { request in
+                ObjectTypeSearchView(title: Loc.changeType, spaceId: data.spaceId, settings: .editorChangeType) { result in
+                    typePicker = nil
+                    if case let .objectType(type) = result { request.onSelect(type) }
+                }
+            }
     }
 
     private var routes: LexicalEditorRoutes {
@@ -54,9 +62,18 @@ struct LexicalEditorView: View {
             pickLink: { linkPicker = $0 },
             showScreen: { [output] in output?.showEditorScreen(data: $0) },
             showLegacyEditor: { showsLegacyEditor = true },
-            pickPage: { [output] in output?.showBlockObjectSearch(data: $0) }
+            pickPage: { [output] in output?.showBlockObjectSearch(data: $0) },
+            editProperty: { [output] document, property in output?.showRelationValueEditingView(document: document, relation: property) },
+            showIconPicker: { [output] in output?.showIconPicker(document: $0) },
+            showCoverPicker: { [output] in output?.showCoverPicker(document: $0) },
+            pickType: { typePicker = TypePickerRequest(onSelect: $0) }
         )
     }
+}
+
+private struct TypePickerRequest: Identifiable {
+    let id = UUID()
+    let onSelect: (ObjectType) -> Void
 }
 
 /// Screens the editor opens that belong to the app around it.
@@ -67,6 +84,10 @@ struct LexicalEditorRoutes {
     let showScreen: (ScreenData) -> Void
     let showLegacyEditor: () -> Void
     let pickPage: (BlockObjectSearchData) -> Void
+    let editProperty: (any BaseDocumentProtocol, Property) -> Void
+    let showIconPicker: (any BaseDocumentProtocol) -> Void
+    let showCoverPicker: (any BaseDocumentProtocol) -> Void
+    let pickType: (@escaping (ObjectType) -> Void) -> Void
 }
 
 private struct LexicalEditorRepresentable: UIViewControllerRepresentable {
@@ -89,7 +110,7 @@ let lexicalLog = Logger(subsystem: "io.anytype.lexical", category: "editor")
 /// Shows a page in Lexical and keeps it in sync with the middleware. Local edits are diffed against `shadow` and sent
 /// in order through the executor; remote changes are merged in only while nothing of ours is in flight.
 @MainActor
-final class LexicalEditorController: UIViewController, UIGestureRecognizerDelegate {
+final class LexicalEditorController: UIViewController, UIGestureRecognizerDelegate, ObjectHeaderModuleOutput {
 
     @Injected(\.openedDocumentProvider)
     private var documentProvider: any OpenedDocumentsProviderProtocol
@@ -103,6 +124,8 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
     private var accountManager: any AccountManagerProtocol
     @Injected(\.pasteboardHelper)
     private var pasteboardHelper: any PasteboardHelperProtocol
+    @Injected(\.objectActionsService)
+    private var objectActions: any ObjectActionsServiceProtocol
     @Injected(\.pasteboardMiddleService)
     private var pasteboardMiddleware: any PasteboardMiddlewareServiceProtocol
     @Injected(\.userDefaultsStorage)
@@ -120,6 +143,9 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
     private lazy var chevrons = FoldChevrons(textView: lexicalView.textView, editor: editor)
     private lazy var blockSelection = BlockSelection(textView: lexicalView.textView)
     private lazy var textDrag = TextDrag(textView: lexicalView.textView)
+    private let header = PageHeader()
+    /// The title as last shown. Its marks are kept while its text is unchanged; the field itself is plain text.
+    private var shownTitle: FlatBlock?
     private var document: (any BaseDocumentProtocol)?
     private var executor: BlockOpExecutor?
     /// The page as the middleware has it once every op we've queued lands. Local edits are diffed against it.
@@ -130,6 +156,13 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
     private var flushTask: Task<Void, Never>?
     private var syncTask: Task<Void, Never>?
     private var syncStatusTask: Task<Void, Never>?
+    private var propertiesTask: Task<Void, Never>?
+    private lazy var properties = UIHostingController(rootView: EditorFeaturedPropertiesView(relations: []) { _ in })
+    /// The old editor's cover and icon, fed by its own model.
+    private var objectHeaderModel: ObjectHeaderViewModel?
+    private var objectHeaderSubscription: AnyCancellable?
+    private let objectHeaderView = ObjectHeaderFilledContentView(frame: .zero)
+    private var objectHeaderState: (state: ObjectHeaderFilledState, banner: Bool, shimmering: Bool, width: CGFloat)?
     /// Where the "/" or "@" that opened a card sits in the text view.
     private var trigger: Trigger?
     /// The next typed "/" or "@" came from a button, so it opens its card even straight after a word.
@@ -175,6 +208,7 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
         flush()
         syncTask?.cancel()
         syncStatusTask?.cancel()
+        propertiesTask?.cancel()
         #if DEBUG
         scrollBenchmark.stop()
         #endif
@@ -182,6 +216,7 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        updateObjectHeaderWidth()
         chevrons.update()
         blockSelection.refresh()
     }
@@ -211,7 +246,89 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
         lexicalView.frame = view.bounds
         lexicalView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(lexicalView)
+        setUpHeader()
         setUpBlockSelection()
+    }
+
+    private func setUpHeader() {
+        lexicalView.textView.addSubview(header)
+        header.onTitleChange = { [weak self] in self?.titleDidChange() }
+        header.onCheck = { [weak self] in self?.checkTitle() }
+        header.onReturn = { [weak self] in self?.enterBodyFromTitle() }
+        header.onEditingChange = { [weak self] in self?.editingChanged() }
+        header.onResize = { [weak self] in self?.layoutHeader() }
+        addChild(properties)
+        properties.view.backgroundColor = .clear
+        // It sits inside the scrolling text, so the screen's safe area means nothing to it.
+        properties.safeAreaRegions = []
+        header.properties = properties.view
+        header.propertiesHeight = { [weak self] width in
+            self?.properties.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height ?? 0
+        }
+        properties.didMove(toParent: self)
+        header.objectHeaderHeight = { [weak self] width in
+            guard let self, objectHeaderState != nil else { return 0 }
+            return objectHeaderView.systemLayoutSizeFitting(
+                CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+                withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
+            ).height
+        }
+    }
+
+    private func observeObjectHeader(of document: any BaseDocumentProtocol) {
+        let model = ObjectHeaderViewModel(
+            document: document,
+            targetObjectId: document.objectId,
+            configuration: EditorPageViewModelConfiguration(blockId: nil, usecase: data.usecase),
+            output: self
+        )
+        model.onIconPickerTap = { [weak self] in self?.routes.showIconPicker($0) }
+        objectHeaderModel = model
+        objectHeaderSubscription = model.$header.sink { [weak self] in self?.showObjectHeader($0) }
+    }
+
+    /// Notes and pages with neither cover nor icon get an empty header, which here is no header at all.
+    private func showObjectHeader(_ objectHeader: ObjectHeader?) {
+        guard case let .filled(state, banner, shimmering) = objectHeader else {
+            objectHeaderState = nil
+            header.objectHeader = nil
+            return layoutHeader()
+        }
+        objectHeaderState = (state, banner, shimmering, 0)
+        header.objectHeader = objectHeaderView
+        updateObjectHeaderWidth()
+    }
+
+    /// The header's views are laid out for one width, so a new width needs a new configuration.
+    private func updateObjectHeaderWidth() {
+        let width = lexicalView.textView.bounds.width
+        guard var current = objectHeaderState, current.width != width, width > 0 else { return layoutHeader() }
+        current.width = width
+        objectHeaderState = current
+        objectHeaderView.update(with: ObjectHeaderFilledConfiguration(
+            state: current.state,
+            isShimmering: current.shimmering,
+            sizeConfiguration: .editorSizeConfiguration(width: width, showPublishingBanner: current.banner)
+        ))
+        header.setNeedsLayout()
+        layoutHeader()
+    }
+
+    // MARK: ObjectHeaderModuleOutput
+
+    func showCoverPicker(document: some BaseDocumentProtocol) {
+        routes.showCoverPicker(document)
+    }
+
+    /// The header sits at the top of the scrolling content and the body's text starts below it.
+    private func layoutHeader() {
+        let textView = lexicalView.textView
+        let height = header.height(for: textView.bounds.width)
+        header.frame = CGRect(x: 0, y: 0, width: textView.bounds.width, height: height)
+        guard textView.textContainerInset.top != height else { return }
+        textView.textContainerInset.top = height
+        chevrons.update()
+        blockSelection.refresh()
     }
 
     private func setUpBlockSelection() {
@@ -231,17 +348,48 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
         }
     }
 
+    // MARK: Title
+
+    private func titleDidChange() {
+        guard let shadow, !applyingRemote, let current = currentPage(anchorId: shadow.anchorId), current != shadow else { return }
+        scheduleFlush()
+    }
+
+    private func checkTitle() {
+        guard canEdit else { return }
+        header.isChecked.toggle()
+        flush()
+    }
+
+    private func enterBodyFromTitle() {
+        lexicalView.textView.becomeFirstResponder()
+        try? editor.update { try EditingRules.enterBodyFromTitle() }
+    }
+
+    /// The title field's text with the marks it came with, unless it has been retyped since.
+    private func currentTitle() -> FlatBlock? {
+        guard var title = shownTitle else { return nil }
+        title.checked = header.isTodo ? header.isChecked : title.checked
+        if header.title != title.text {
+            title.text = header.title
+            title.marks = []
+        }
+        return title
+    }
+
     private func setUpEditor() {
         do {
             try editor.registerNode(nodeType: BlockNode.nodeType, class: BlockNode.self)
-            try editor.registerNode(nodeType: TitleNode.nodeType, class: TitleNode.self)
             try editor.registerNode(nodeType: BlockCardNode.nodeType, class: BlockCardNode.self)
             try BlockAppearance.registerDrawing(on: editor, numbers: numbers)
             LexicalMarks.register()
         } catch {
             anytypeAssertionFailure("Lexical editor setup failed", info: ["error": "\(error)"])
         }
-        EditingRules.register(on: editor)
+        EditingRules.register(on: editor) { [weak self] in
+            // Lexical is mid-update, so the title takes the caret once it's done.
+            DispatchQueue.main.async { self?.header.focusTitleEnd() }
+        }
         MarkdownShortcuts.register(on: editor)
         _ = editor.registerCommand(type: .paste, listener: { [weak self] payload in
             guard let pasteboard = payload as? UIPasteboard else { return false }
@@ -266,6 +414,7 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
         case .endEditing:
             showFormatPanel(false)
             lexicalView.textView.resignFirstResponder()
+            header.endEditing()
             blockSelection.clear()
         case let .showFormatPanel(show): showFormatPanel(show)
         case let .setStyle(style) where blockSelection.isActive:
@@ -347,6 +496,7 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
         )
         guard theme.noteFont != font else { return false }
         theme.noteFont = font
+        header.noteFont = font
         return true
     }
 
@@ -978,7 +1128,8 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
     }
 
     @objc private func editingChanged() {
-        chrome.isEditing = lexicalView.textView.isFirstResponder
+        chrome.isEditing = lexicalView.textView.isFirstResponder || header.isEditingTitle
+        chrome.isEditingTitle = header.isEditingTitle
         if !chrome.isEditing { showFormatPanel(false) }
         chevrons.update()
     }
@@ -1008,8 +1159,10 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
         }
         guard let document, executor != nil else { return }
         observeSyncStatus(of: document)
+        observeProperties(of: document)
         for await _ in document.syncPublisher.values {
             updateEditable()
+            applyLayout()
             remoteDidChange()
             applyNoteFont()
         }
@@ -1019,6 +1172,7 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
         let document = documentProvider.document(objectId: data.objectId, spaceId: data.spaceId, mode: data.mode)
         self.document = document
         BlockCards(document: document) { [weak self] in self?.openCard($0) }.register(for: editor)
+        observeObjectHeader(of: document)
         do {
             try await document.open()
         } catch {
@@ -1072,6 +1226,33 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
         }
     }
 
+    private func observeProperties(of document: any BaseDocumentProtocol) {
+        propertiesTask = Task { [weak self] in
+            for await relations in document.featuredRelationsForEditorPublisher.values {
+                guard let self else { return }
+                properties.rootView = EditorFeaturedPropertiesView(relations: relations) { [weak self] in self?.tapProperty($0) }
+                header.setNeedsLayout()
+                layoutHeader()
+            }
+        }
+    }
+
+    /// The type opens the type picker, as in the old editor; any other property opens its editor.
+    private func tapProperty(_ property: Property) {
+        guard let document else { return }
+        guard property.key == BundledPropertyKey.type.rawValue else {
+            return routes.editProperty(document, property)
+        }
+        guard document.permissions.canChangeType else { return }
+        routes.pickType { [objectActions] type in
+            Task {
+                try await objectActions.setObjectType(objectId: document.objectId, typeUniqueKey: type.uniqueKey)
+                guard document.details?.isSelectTemplate == true else { return }
+                try await objectActions.applyTemplate(objectId: document.objectId, templateId: type.defaultTemplateId)
+            }
+        }
+    }
+
     /// Merges a middleware change with what the user has typed since. Waits while our own ops are in flight: their
     /// echoes would otherwise look like remote edits and undo newer typing.
     private func remoteDidChange() {
@@ -1115,9 +1296,10 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
         do {
             try editor.update {
                 let caret = LexicalPageMapper.caret()
-                try LexicalPageMapper.render(page)
+                try LexicalPageMapper.render(page.blocks)
                 if let caret { try LexicalPageMapper.restore(caret) }
             }
+            showTitle(page.title)
         } catch {
             anytypeAssertionFailure("Lexical render failed", info: ["error": "\(error)"])
         }
@@ -1128,11 +1310,30 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
         lexicalLog.notice("rendered \(page.blocks.count, privacy: .public) blocks in \(ms, privacy: .public) ms")
     }
 
-    /// Room for the status bar and the floating top bar above, and the home indicator and the capsule below.
+    private func showTitle(_ title: FlatBlock?) {
+        shownTitle = title
+        header.title = title?.text ?? ""
+        header.isChecked = title?.checked ?? false
+        applyLayout()
+    }
+
+    /// The header follows the type's layout: its alignment, no title on notes, a checkbox on todos.
+    private func applyLayout() {
+        let details = document?.details
+        let layout = details?.resolvedLayoutValue
+        header.alignment = details?.objectAlignValue.asNSTextAlignment ?? .natural
+        header.hasTitle = shownTitle != nil && layout?.isNote != true
+        header.isTodo = layout == .todo
+        layoutHeader()
+    }
+
+    /// Room for the status bar and the floating top bar above, and the home indicator and the capsule below. The
+    /// text's top inset is the header's height.
     func setSafeArea(top: CGFloat, bottom: CGFloat) {
-        let inset = UIEdgeInsets(top: top + 60, left: 20, bottom: bottom + 80, right: 20)
-        guard lexicalView.textView.textContainerInset != inset else { return }
-        lexicalView.textView.textContainerInset = inset
+        header.topInset = top + 60
+        let textView = lexicalView.textView
+        textView.textContainerInset = UIEdgeInsets(top: textView.textContainerInset.top, left: 20, bottom: bottom + 80, right: 20)
+        layoutHeader()
     }
 
     /// The page has loaded and isn't locked, in the bin, or in a space we only view.
@@ -1150,11 +1351,16 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
         chrome.readonlyReason = reason
         let textView = lexicalView.textView
         textView.isEditable = canEdit && !blockSelection.isActive
+        header.isEditable = canEdit
         // A page's permissions can arrive after it's shown.
-        guard textView.isEditable, typeTitleWhenEditable else { return }
+        guard canEdit, typeTitleWhenEditable else { return }
         typeTitleWhenEditable = false
-        textView.becomeFirstResponder()
-        try? editor.update { _ = try (getRoot()?.getFirstChild() as? ElementNode)?.selectStart() }
+        if header.hasTitle {
+            header.focusTitleEnd()
+        } else {
+            textView.becomeFirstResponder()
+            try? editor.update { _ = try (getRoot()?.getFirstChild() as? ElementNode)?.selectStart() }
+        }
     }
 
     /// The page just became read-only, so whatever was changing it closes.
@@ -1251,7 +1457,7 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
         flushTask = nil
         guard let shadow, let executor, !applyingRemote else { return }
         // Half-typed input (a dead key, a kana composition) isn't text yet.
-        guard !editor.isComposing() else {
+        guard !editor.isComposing(), !header.isComposing else {
             scheduleFlush()
             return
         }
@@ -1274,7 +1480,8 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
     private func currentPage(anchorId: String, state: EditorState? = nil) -> FlatDocument? {
         let state = state ?? editor.getEditorState()
         do {
-            return try state.read { LexicalPageMapper.read(anchorId: anchorId) }
+            let blocks = try state.read { LexicalPageMapper.readBlocks() }
+            return FlatDocument(anchorId: anchorId, title: currentTitle(), blocks: blocks)
         } catch {
             anytypeAssertionFailure("Lexical read failed", info: ["error": "\(error)"])
             return nil
