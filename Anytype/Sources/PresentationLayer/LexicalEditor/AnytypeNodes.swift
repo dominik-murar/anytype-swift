@@ -79,7 +79,9 @@ final class BlockNode: ElementNode {
     func setBackground(_ background: String?) throws { try getWritable().background = background }
 
     override func getAttributedStringAttributes(theme: Theme) -> [NSAttributedString.Key: Any] {
-        BlockAppearance.attributes(kind: kind, checked: checked, color: color, background: background, blockId: blockId)
+        BlockAppearance.attributes(
+            kind: kind, checked: checked, color: color, background: background, blockId: blockId, noteFont: theme.writingFont
+        )
     }
 
     /// Enter: lists continue (a new checkbox starts unticked); headings, quotes and callouts continue as text.
@@ -129,8 +131,12 @@ final class TitleNode: ElementNode {
     }
 
     override func getAttributedStringAttributes(theme: Theme) -> [NSAttributedString.Key: Any] {
-        BlockAppearance.titleAttributes
+        BlockAppearance.titleAttributes(noteFont: theme.writingFont)
     }
+}
+
+private extension Theme {
+    var writingFont: NoteFont { (self as? NoteTheme)?.noteFont ?? .standard }
 }
 
 extension BlockText.Style {

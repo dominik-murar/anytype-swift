@@ -105,10 +105,13 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
     private var pasteboardHelper: any PasteboardHelperProtocol
     @Injected(\.pasteboardMiddleService)
     private var pasteboardMiddleware: any PasteboardMiddlewareServiceProtocol
+    @Injected(\.userDefaultsStorage)
+    private var userDefaults: any UserDefaultsStorageProtocol
 
     private let data: EditorPageObject
     private let history = EditorHistoryPlugin()
-    private lazy var lexicalView = LexicalView(editorConfig: EditorConfig(theme: Self.makeTheme(), plugins: [history]), featureFlags: FeatureFlags())
+    private let theme = LexicalEditorController.makeTheme()
+    private lazy var lexicalView = LexicalView(editorConfig: EditorConfig(theme: theme, plugins: [history]), featureFlags: FeatureFlags())
     private let chrome: LexicalEditorChrome
     private let routes: LexicalEditorRoutes
     private lazy var formatPanel = makeFormatPanel()
@@ -185,8 +188,8 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
 
     // MARK: Setup
 
-    private static func makeTheme() -> Theme {
-        let theme = Theme()
+    private static func makeTheme() -> NoteTheme {
+        let theme = NoteTheme()
         theme.indentSize = Double(BlockAppearance.indentSize)
         theme.setValue(.text, forSubtype: TextNodeThemeSubtype.code, value: [
             .fontFamily: "monospace", .backgroundColor: UIColor.tertiarySystemFill,
@@ -303,7 +306,48 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
         case .deleteBlocks:
             BlockCommands.deleteBlocks(Set(blockSelection.ids), in: editor)
             blockSelection.clear()
+        case let .setNoteFont(font): setNoteFont(font)
+        case .useNoteFontForType: useNoteFontForType()
         }
+    }
+
+    // MARK: Note font
+
+    private func setNoteFont(_ font: NoteFont) {
+        guard let details = document?.details else { return }
+        // Picking the type's own font goes back to following the type.
+        let typeFont = userDefaults.typeNoteFonts[details.noteFontTypeId] ?? .standard
+        userDefaults.objectNoteFonts[data.objectId] = font == typeFont ? nil : font
+        applyNoteFont()
+    }
+
+    private func useNoteFontForType() {
+        guard let details = document?.details else { return }
+        userDefaults.typeNoteFonts[details.noteFontTypeId] = chrome.noteFont.font
+        userDefaults.objectNoteFonts[data.objectId] = nil
+        applyNoteFont()
+    }
+
+    /// Redraws the page if its font has changed, here or on the type's screen.
+    private func applyNoteFont() {
+        guard updateNoteFont(), let shadow, let current = currentPage(anchorId: shadow.anchorId) else { return }
+        show(current)
+    }
+
+    /// Reads the note's font into the theme and the menu; true if the theme changed.
+    private func updateNoteFont() -> Bool {
+        guard FeatureFlags.noteFont, let details = document?.details else { return false }
+        let typeId = details.noteFontTypeId
+        let font = userDefaults.noteFont(objectId: data.objectId, typeId: typeId)
+        let type = details.isTemplate ? details.targetObjectTypeValue : details.objectType
+        chrome.noteFont = NoteFontState(
+            font: font,
+            typeName: type?.pluralDisplayName ?? "",
+            differsFromType: font != userDefaults.typeNoteFonts[typeId] ?? .standard
+        )
+        guard theme.noteFont != font else { return false }
+        theme.noteFont = font
+        return true
     }
 
     // MARK: Block selection
@@ -960,12 +1004,14 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
             await open()
         } else {
             remoteDidChange()
+            applyNoteFont()
         }
         guard let document, executor != nil else { return }
         observeSyncStatus(of: document)
         for await _ in document.syncPublisher.values {
             updateEditable()
             remoteDidChange()
+            applyNoteFont()
         }
     }
 
@@ -983,6 +1029,7 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
             anytypeAssertionFailure("Lexical editor can't show this page layout")
             return
         }
+        _ = updateNoteFont()
         #if DEBUG
         if SyntheticBlocks.count > 0 {
             show(SyntheticBlocks.appended(to: page))

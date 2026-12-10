@@ -238,4 +238,10 @@ public extension FeatureDescription {
         category: .developerTool,
         defaultValue: false
     )
+
+    static let noteFont = FeatureDescription(
+        title: "Note fonts (Lexical editor)",
+        category: .developerTool,
+        defaultValue: false
+    )
 }

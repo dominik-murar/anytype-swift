@@ -21,7 +21,9 @@ final class UserDefaultsStorageMock: UserDefaultsStorageProtocol {
     var spaceHubLastMessageDates: [String: Date] = [:]
     var unifiedSearchDiscovered: Bool = false
     var sendTypingIndicator: Bool = true
-    
+    var objectNoteFonts: [String: NoteFont] = [:]
+    var typeNoteFonts: [String: NoteFont] = [:]
+
     func wallpapersPublisher() -> AnyPublisher<[String : Anytype.SpaceWallpaperType], Never> {
         fatalError()
     }

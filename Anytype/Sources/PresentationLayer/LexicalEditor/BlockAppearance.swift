@@ -1,3 +1,4 @@
+import AnytypeCore
 import BlockSync
 @preconcurrency import Lexical
 import Services
@@ -14,24 +15,22 @@ enum BlockAppearance {
     static let indentSize = 24
     /// Notes' softer text: black at four fifths, matched against a Notes screenshot; white likewise in dark mode.
     static let ink = UIColor.label.withAlphaComponent(0.8)
-    /// Notes' airier lines: about 26 pt from line to line in body text.
-    private static let lineSpacing: CGFloat = 6
-
-    static var titleAttributes: [NSAttributedString.Key: Any] { [
-        .font: UIFont.systemFont(ofSize: 28, weight: .bold),
+    static func titleAttributes(noteFont: NoteFont) -> [NSAttributedString.Key: Any] { [
+        .font: noteFont.apply(to: .systemFont(ofSize: 28, weight: .bold)),
         .foregroundColor: ink,
-        .lineSpacing: lineSpacing,
+        .lineSpacing: lineSpacing(noteFont),
     ] }
 
     static func attributes(
-        kind: FlatBlock.Kind, checked: Bool, color: String?, background: String?, blockId: String
+        kind: FlatBlock.Kind, checked: Bool, color: String?, background: String?, blockId: String, noteFont: NoteFont
     ) -> [NSAttributedString.Key: Any] {
         guard case let .text(raw) = kind, let style = BlockText.Style(raw: raw) else {
             return [.font: body, blockKey: blockId]
         }
         let ink = color.flatMap(MiddlewareColor.init(rawValue:)).map(UIColor.Dark.uiColor(from:)) ?? ink
+        let blockFont = blockNoteFont(style, in: noteFont)
         var attributes: [NSAttributedString.Key: Any] = [
-            .font: font(for: style), .foregroundColor: ink, .lineSpacing: lineSpacing, blockKey: blockId,
+            .font: font(for: style, in: blockFont), .foregroundColor: ink, .lineSpacing: lineSpacing(blockFont), blockKey: blockId,
         ]
         if let background {
             attributes[backgroundKey] = "\(background)|\(blockId)"
@@ -136,8 +135,18 @@ enum BlockAppearance {
         image.draw(at: CGPoint(x: x, y: midY - image.size.height / 2))
     }
 
-    private static func font(for style: BlockText.Style) -> UIFont {
-        switch style {
+    /// Quotes are set in serif even in a note that isn't, like a quotation in print.
+    private static func blockNoteFont(_ style: BlockText.Style, in noteFont: NoteFont) -> NoteFont {
+        style == .quote && noteFont == .standard && FeatureFlags.noteFont ? .serif : noteFont
+    }
+
+    /// Notes' airier lines, about 26 pt from line to line in body text; serif needs a touch more.
+    private static func lineSpacing(_ noteFont: NoteFont) -> CGFloat {
+        noteFont == .serif ? 7 : 6
+    }
+
+    private static func font(for style: BlockText.Style, in noteFont: NoteFont) -> UIFont {
+        let font: UIFont = switch style {
         case .title: .systemFont(ofSize: 28, weight: .bold)
         case .header, .toggleHeader: .systemFont(ofSize: 26, weight: .bold)
         case .header2, .toggleHeader2: .systemFont(ofSize: 22, weight: .bold)
@@ -147,6 +156,8 @@ enum BlockAppearance {
         case .description: .preferredFont(forTextStyle: .callout)
         default: body
         }
+        // Code stays monospaced whatever the note is written in.
+        return style == .code ? font : noteFont.apply(to: font)
     }
 
     // Where the first line's text begins, in drawing coordinates.
@@ -155,6 +166,11 @@ enum BlockAppearance {
         let padding = layoutManager.textContainers.first?.lineFragmentPadding ?? 0
         return firstLine.minX + padding + (style?.firstLineHeadIndent ?? 0)
     }
+}
+
+/// The editor's theme, carrying the font the note is written in.
+final class NoteTheme: Theme {
+    var noteFont = NoteFont.standard
 }
 
 /// What is drawn for a block. Stored on its text as "kind|blockId": the id keeps each block's attribute run
