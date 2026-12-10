@@ -236,7 +236,7 @@ public extension FeatureDescription {
     static let lexicalEditor = FeatureDescription(
         title: "Lexical editor (experimental)",
         category: .developerTool,
-        defaultValue: false
+        defaultValue: true
     )
 
     static let noteFont = FeatureDescription(
