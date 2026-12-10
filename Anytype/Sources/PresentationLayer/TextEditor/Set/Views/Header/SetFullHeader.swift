@@ -94,6 +94,11 @@ struct SetFullHeader: View {
                     }.minimumScaleFactor(0.5)
                 }
                 
+                if let details = model.details, details.recommendedLayoutValue?.isEditorLayout == true,
+                   FeatureFlags.lexicalEditor, FeatureFlags.noteFont {
+                    TypeNoteFontButton(typeId: details.id)
+                }
+
                 if model.showProperties {
                     StandardButton(
                         .textWithBadge(text: Loc.fields, badge: "\(model.relationsCount)"),

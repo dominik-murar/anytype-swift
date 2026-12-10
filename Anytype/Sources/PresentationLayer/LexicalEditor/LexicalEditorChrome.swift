@@ -43,6 +43,10 @@ enum EditorCommand {
     case duplicateBlocks
     case moveBlocksToPage
     case deleteBlocks
+    /// The font of this note alone.
+    case setNoteFont(NoteFont)
+    /// Makes this note's font its type's.
+    case useNoteFontForType
 }
 
 /// What the Notes-style bars show. The controller keeps it current; the bars send commands back through `run`.
@@ -69,7 +73,15 @@ final class LexicalEditorChrome {
     /// The "Turn into" list for the highlighted blocks is open.
     var isPickingBlockStyle = false
     var find = FindState()
+    var noteFont = NoteFontState()
     @ObservationIgnored var run: (EditorCommand) -> Void = { _ in }
+}
+
+struct NoteFontState: Equatable {
+    var font = NoteFont.standard
+    var typeName = ""
+    /// Whether this note is written in something other than its type's font.
+    var differsFromType = false
 }
 
 /// Notes' find bar: one query, the match being shown, and an optional replace row.

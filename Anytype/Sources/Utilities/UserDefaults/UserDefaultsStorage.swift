@@ -17,6 +17,8 @@ protocol UserDefaultsStorageProtocol: AnyObject, Sendable {
     var spaceHubLastMessageDates: [String: Date] { get set }
     var unifiedSearchDiscovered: Bool { get set }
     var sendTypingIndicator: Bool { get set }
+    var objectNoteFonts: [String: NoteFont] { get set }
+    var typeNoteFonts: [String: NoteFont] { get set }
 
     func wallpaperPublisher(spaceId: String) -> AnyPublisher<SpaceWallpaperType, Never>
     func wallpapersPublisher() -> AnyPublisher<[String: SpaceWallpaperType], Never>
@@ -75,6 +77,14 @@ final class UserDefaultsStorage: UserDefaultsStorageProtocol, @unchecked Sendabl
     // "Show others when I'm typing". Per device, kept across logout.
     @UserDefault("UserData.SendTypingIndicator", defaultValue: true)
     var sendTypingIndicator: Bool
+
+    // MARK: - Note fonts
+    // Key - objectId and typeId. Local to this device until the middleware has a property for it.
+    @UserDefault("UserData.ObjectNoteFonts", defaultValue: [:])
+    var objectNoteFonts: [String: NoteFont]
+
+    @UserDefault("UserData.TypeNoteFonts", defaultValue: [:])
+    var typeNoteFonts: [String: NoteFont]
 
     // MARK: - UserInterfaceStyle
     @UserDefault("UserData.UserInterfaceStyle", defaultValue: UIUserInterfaceStyle.unspecified.rawValue)

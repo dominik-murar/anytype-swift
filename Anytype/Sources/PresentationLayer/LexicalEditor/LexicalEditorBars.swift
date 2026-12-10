@@ -1,3 +1,4 @@
+import AnytypeCore
 import Services
 import SwiftUI
 
@@ -55,6 +56,9 @@ struct LexicalTopBar: View {
                     .foregroundStyle(Color.primary)
                     .frame(width: 44, height: 44)
             } additionalMenuItems: {
+                if FeatureFlags.noteFont {
+                    noteFontItems
+                }
                 Button { chrome.run(.showFind(true)) } label: {
                     Label("Find in Page", systemImage: "magnifyingglass")
                 }
@@ -62,6 +66,17 @@ struct LexicalTopBar: View {
         }
         .padding(.horizontal, 6)
         .glassEffectInteractiveIOS26(in: Capsule())
+    }
+
+    @ViewBuilder
+    private var noteFontItems: some View {
+        NoteFontPicker(selection: Binding(get: { chrome.noteFont.font }, set: { chrome.run(.setNoteFont($0)) }))
+        if chrome.noteFont.differsFromType {
+            Button { chrome.run(.useNoteFontForType) } label: {
+                Label(Loc.NoteFont.useForAll(chrome.noteFont.typeName), systemImage: "square.on.square")
+            }
+        }
+        Divider()
     }
 }
 

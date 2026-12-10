@@ -1050,6 +1050,15 @@ public enum Loc {
       public static let placeholder = Loc.tr("UI", "Mention.Subtitle.Placeholder", fallback: "Object")
     }
   }
+  public enum NoteFont {
+    public static let mono = Loc.tr("UI", "NoteFont.mono", fallback: "Mono")
+    public static let serif = Loc.tr("UI", "NoteFont.serif", fallback: "Serif")
+    public static let standard = Loc.tr("UI", "NoteFont.standard", fallback: "Default")
+    public static let title = Loc.tr("UI", "NoteFont.title", fallback: "Font")
+    public static func useForAll(_ p1: Any) -> String {
+      return Loc.tr("UI", "NoteFont.useForAll", String(describing: p1), fallback: "Use for all %@")
+    }
+  }
   public enum ObjectTypeDeleteAlert {
     public static let message = Loc.tr("UI", "ObjectTypeDeleteAlert.message", fallback: "Are you sure you want to delete this Type? All existing objects of this type will be preserved, but will no longer be associated with it.")
     public static let title = Loc.tr("UI", "ObjectTypeDeleteAlert.title", fallback: "Delete Object Type?")
