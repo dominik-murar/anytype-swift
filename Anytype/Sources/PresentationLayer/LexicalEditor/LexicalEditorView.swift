@@ -236,6 +236,7 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
             anytypeAssertionFailure("Lexical editor setup failed", info: ["error": "\(error)"])
         }
         EditingRules.register(on: editor)
+        MarkdownShortcuts.register(on: editor)
         _ = editor.registerCommand(type: .paste, listener: { [weak self] payload in
             guard let pasteboard = payload as? UIPasteboard else { return false }
             return MainActor.assumeIsolated { self?.pasteFromOutside(pasteboard) ?? false }
