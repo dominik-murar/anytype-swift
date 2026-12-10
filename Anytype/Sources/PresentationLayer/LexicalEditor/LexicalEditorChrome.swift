@@ -62,6 +62,8 @@ final class LexicalEditorChrome {
     var textColor: MiddlewareColor?
     var backgroundColor: MiddlewareColor?
     var syncStatus: SyncStatusData?
+    /// Why the page can't be edited; nil while it can.
+    var readonlyReason: BlocksReadonlyReason?
     /// How many blocks are highlighted; zero unless whole blocks are being selected.
     var selectedBlockCount = 0
     /// The "Turn into" list for the highlighted blocks is open.

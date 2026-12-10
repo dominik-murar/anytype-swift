@@ -32,7 +32,7 @@ final class TextDrag: NSObject, UIGestureRecognizerDelegate {
     // MARK: Gesture
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        textView.isFirstResponder && textView.selectedRange.length > 0 && selectionRects().contains { $0.contains(touch.location(in: textView)) }
+        textView.isEditable && textView.isFirstResponder && textView.selectedRange.length > 0 && selectionRects().contains { $0.contains(touch.location(in: textView)) }
     }
 
     /// The text view's own presses wait for this one, which gives up straight away off the highlighted text.

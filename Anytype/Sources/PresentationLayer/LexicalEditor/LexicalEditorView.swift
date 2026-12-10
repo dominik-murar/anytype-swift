@@ -212,9 +212,7 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
     }
 
     private func setUpBlockSelection() {
-        blockSelection.canSelect = { [weak self] in
-            self?.executor != nil && self?.document?.permissions.canEditBlocks == true
-        }
+        blockSelection.canSelect = { [weak self] in self?.canEdit == true }
         blockSelection.onChange = { [weak self] in self?.blockSelectionChanged() }
         blockSelection.carried = { [weak self] ids in
             guard let self else { return ids }
@@ -904,7 +902,7 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
             DispatchQueue.main.async { self.lexicalView.textView.resignFirstResponder() }
             return
         }
-        guard executor != nil, let blockId = checkboxBlockId(at: gesture.location(in: lexicalView.textView)) else { return }
+        guard canEdit, let blockId = checkboxBlockId(at: gesture.location(in: lexicalView.textView)) else { return }
         BlockCommands.toggleChecked(blockId: blockId, in: editor)
     }
 
@@ -1090,14 +1088,33 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
         lexicalView.textView.textContainerInset = inset
     }
 
+    /// The page has loaded and isn't locked, in the bin, or in a space we only view.
+    private var canEdit: Bool { executor != nil && document?.permissions.canEditBlocks == true }
+
+    private var readonlyReason: BlocksReadonlyReason? {
+        guard executor != nil, case let .readonly(reason) = document?.permissions.editBlocks else { return nil }
+        return reason
+    }
+
+    /// Permissions change while the page is open when it's locked, binned, or our rights in the space change.
     private func updateEditable() {
+        let reason = readonlyReason
+        if reason != nil, chrome.readonlyReason == nil { stopEditing() }
+        chrome.readonlyReason = reason
         let textView = lexicalView.textView
-        textView.isEditable = executor != nil && document?.permissions.canEditBlocks == true && !blockSelection.isActive
+        textView.isEditable = canEdit && !blockSelection.isActive
         // A page's permissions can arrive after it's shown.
         guard textView.isEditable, typeTitleWhenEditable else { return }
         typeTitleWhenEditable = false
         textView.becomeFirstResponder()
         try? editor.update { _ = try (getRoot()?.getFirstChild() as? ElementNode)?.selectStart() }
+    }
+
+    /// The page just became read-only, so whatever was changing it closes.
+    private func stopEditing() {
+        closeCard()
+        chrome.find.isReplacing = false
+        run(.endEditing)
     }
 
     // MARK: Paste

@@ -36,6 +36,13 @@ struct LexicalTopBar: View {
 
     private var pill: some View {
         HStack(spacing: 0) {
+            if let reason = chrome.readonlyReason, let symbol = reason.symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 32, height: 44)
+                    .accessibilityLabel(reason.label)
+            }
             if let status = chrome.syncStatus, !status.isHidden {
                 Button { chrome.run(.showSyncStatus) } label: {
                     SyncDot(status: status).frame(width: 44, height: 44)
@@ -80,15 +87,20 @@ struct LexicalBottomBar: View {
                 ribbon
             } else {
                 HStack {
-                    HStack(spacing: 0) {
-                        SlashIcon(large: true) { chrome.run(.startSlash) }
-                        BarIcon(symbol: "at", label: "Mention", large: true) { chrome.run(.startMention) }
+                    if chrome.readonlyReason == nil {
+                        HStack(spacing: 0) {
+                            SlashIcon(large: true) { chrome.run(.startSlash) }
+                            BarIcon(symbol: "at", label: "Mention", large: true) { chrome.run(.startMention) }
+                        }
+                        .padding(.horizontal, 8)
+                        .glassEffectInteractiveIOS26(in: Capsule())
                     }
-                    .padding(.horizontal, 8)
-                    .glassEffectInteractiveIOS26(in: Capsule())
                     Spacer()
-                    BarIcon(symbol: "square.and.pencil", label: "New page", large: true) { chrome.run(.newPage) }
-                        .glassEffectInteractiveIOS26(in: Circle())
+                    // A viewer can't add pages to the space; a locked or binned page doesn't stop anyone else.
+                    if chrome.readonlyReason != .spaceIsReadonly {
+                        BarIcon(symbol: "square.and.pencil", label: "New page", large: true) { chrome.run(.newPage) }
+                            .glassEffectInteractiveIOS26(in: Circle())
+                    }
                 }
             }
         }
@@ -305,11 +317,13 @@ struct LexicalFindBar: View {
     private var field: some View {
         HStack(spacing: 6) {
             Menu {
-                Picker("Mode", selection: $chrome.find.isReplacing) {
-                    Text("Find").tag(false)
-                    Text("Find and Replace").tag(true)
+                if chrome.readonlyReason == nil {
+                    Picker("Mode", selection: $chrome.find.isReplacing) {
+                        Text("Find").tag(false)
+                        Text("Find and Replace").tag(true)
+                    }
+                    Divider()
                 }
-                Divider()
                 Button { chrome.run(.searchEverywhere) } label: {
                     Label("Search All Objects", systemImage: "square.stack.3d.up")
                 }
@@ -599,6 +613,27 @@ private extension InlineFormat {
         case .underline: "underline"
         case .strikethrough: "strikethrough"
         case .code: "chevron.left.forwardslash.chevron.right"
+        }
+    }
+}
+
+private extension BlocksReadonlyReason {
+    /// The top bar's sign, as the old editor shows. Object restrictions get none: permissions start out as them
+    /// until the page's own arrive, and a sign flashing on every page would be wrong.
+    var symbol: String? {
+        switch self {
+        case .locked, .spaceIsReadonly: "lock.fill"
+        case .archived: "trash"
+        case .restrictions: nil
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .locked: "Locked"
+        case .archived: "In the bin"
+        case .spaceIsReadonly: "View only"
+        case .restrictions: "Read-only"
         }
     }
 }
