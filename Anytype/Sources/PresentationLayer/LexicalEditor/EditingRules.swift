@@ -53,7 +53,10 @@ enum EditingRules {
             try card.setBlockId(block.blockId)
         }
         let folded = block.folded.filter { canRecreate($0.kind) }.map {
-            FlatBlock(id: BlockIdGenerator.mint(), depth: $0.depth, kind: $0.kind, text: $0.text, marks: $0.marks, checked: $0.checked)
+            FlatBlock(
+                id: BlockIdGenerator.mint(), depth: $0.depth, kind: $0.kind, text: $0.text, marks: $0.marks,
+                checked: $0.checked, color: $0.color, background: $0.background
+            )
         }
         try block.setFolded(folded)
     }

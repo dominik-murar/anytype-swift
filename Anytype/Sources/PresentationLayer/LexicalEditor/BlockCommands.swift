@@ -29,16 +29,19 @@ enum BlockCommands {
         }
     }
 
-    /// Moves the caret's block, with the blocks nested under it, past its neighbour at the same level.
-    /// At the first or last child of a parent it stays put.
+    /// Moves the blocks the selection touches, with the blocks nested under them, past their neighbour at the
+    /// same level. At the first or last child of a parent they stay put.
     static func move(_ direction: Int, in editor: Editor) {
         try? editor.update {
-            guard let block = selectedBlocks().first else { return }
+            let touched = selectedBlocks()
             let all = (getRoot()?.getChildren() ?? []).compactMap { $0 as? BlockNode }
-            guard let index = all.firstIndex(where: { $0.key == block.key }) else { return }
-            let depth = block.getIndent()
-            let unit = nestedRun(all, at: index)
+            guard let index = all.firstIndex(where: { $0.key == touched.first?.key }),
+                  let lastIndex = all.firstIndex(where: { $0.key == touched.last?.key }) else { return }
+            let unit = all[index..<(lastIndex + nestedRun(all, at: lastIndex).count)]
+            let depth = unit.map { $0.getIndent() }.min() ?? 0
             let caret = LexicalPageMapper.caret()
+            // Moving keeps the text nodes, so a highlighted range can be put back as it was.
+            let range = (try getSelection() as? RangeSelection).flatMap { $0.isCollapsed() ? nil : $0.clone() as? RangeSelection }
             if direction < 0 {
                 guard let previous = all[..<index].last(where: { $0.getIndent() <= depth }), previous.getIndent() == depth else { return }
                 for node in unit { _ = try previous.insertBefore(nodeToInsert: node) }
@@ -50,8 +53,83 @@ enum BlockCommands {
                     anchor = node
                 }
             }
-            if let caret { try LexicalPageMapper.restore(caret) }
+            if let range {
+                range.dirty = true
+                getActiveEditorState()?.selection = range
+            } else if let caret {
+                try LexicalPageMapper.restore(caret)
+            }
         }
+    }
+
+    /// Moves the text in `range` to `location` (both in the rendered `text`), marks and whole blocks included.
+    /// Whichever end lies later is edited first, so the other stays where it was.
+    static func moveText(_ range: NSRange, to location: Int, in text: String, editor: Editor) {
+        let spacing = SmartSpacing(moving: range, to: location, in: text as NSString)
+        try? editor.update {
+            guard let state = getActiveEditorState(), let current = try getSelection() as? RangeSelection,
+                  let source = current.clone() as? RangeSelection, let target = current.clone() as? RangeSelection else { return }
+            try source.applySelectionRange(range, affinity: .forward)
+            let data = try JSONEncoder().encode(generateArrayFromSelectedNodes(editor: editor, selection: source).nodes)
+            let nodes = try JSONDecoder().decode(SerializedNodeArray.self, from: data).nodeArray
+            try source.applySelectionRange(spacing.removed, affinity: .forward)
+            try target.applySelectionRange(NSRange(location: location, length: 0), affinity: .backward)
+            let point = target.anchor
+            var landed: Node?
+            let remove = { state.selection = source; try source.insertText("") }
+            // Text from inside one block comes as bare pieces; Lexical's paste would wrap them in a stock paragraph.
+            let isInline = nodes.allSatisfy { $0 is TextNode || $0 is LineBreakNode || ($0 as? ElementNode)?.isInline() == true }
+            let insert = {
+                if isInline {
+                    let pieces = [spacing.before, spacing.after].map { $0.isEmpty ? nil : TextNode(text: $0) }
+                    landed = try insertInline([pieces[0]].compactMap { $0 } + nodes + [pieces[1]].compactMap { $0 }, at: point)
+                } else {
+                    state.selection = target
+                    try insertGeneratedNodes(editor: editor, nodes: nodes, selection: target)
+                }
+            }
+            if location > NSMaxRange(range) {
+                try insert()
+                try remove()
+            } else {
+                try remove()
+                try insert()
+            }
+            if let landed = landed as? TextNode {
+                _ = try landed.select(anchorOffset: landed.getTextPartSize(), focusOffset: landed.getTextPartSize())
+            } else {
+                target.dirty = true
+                state.selection = target
+            }
+        }
+    }
+
+    /// Puts `nodes` at `point`, splitting the text there, and returns the last of them.
+    private static func insertInline(_ nodes: [Node], at point: Point) throws -> Node? {
+        guard let first = nodes.first else { return nil }
+        let node = try point.getNode()
+        if let text = node as? TextNode {
+            if point.offset == 0 {
+                _ = try text.insertBefore(nodeToInsert: first)
+            } else {
+                let left = point.offset < text.getTextPartSize() ? try text.splitText(splitOffsets: [point.offset])[0] : text
+                _ = try left.insertAfter(nodeToInsert: first)
+            }
+        } else if let element = node as? ElementNode {
+            if let next = element.getChildAtIndex(index: point.offset) {
+                _ = try next.insertBefore(nodeToInsert: first)
+            } else {
+                try element.append([first])
+            }
+        } else {
+            return nil
+        }
+        var last = first
+        for next in nodes.dropFirst() {
+            _ = try last.insertAfter(nodeToInsert: next)
+            last = next
+        }
+        return last
     }
 
     static func setStyle(_ style: BlockText.Style, in editor: Editor) {
@@ -79,7 +157,12 @@ enum BlockCommands {
         try? editor.update {
             guard let selection = try getSelection() as? RangeSelection,
                   try selection.anchor.getNode().getTopLevelElement() is BlockNode else { return }
-            editor.dispatchCommand(type: .formatText, payload: format)
+            // Lexical's own toggle follows the first selected run and slips across blocks.
+            if !selection.isCollapsed(), let type = MarkFormat.type(of: format) {
+                try LexicalMarks.toggle(type)
+            } else {
+                editor.dispatchCommand(type: .formatText, payload: format)
+            }
         }
     }
 
@@ -209,16 +292,30 @@ enum BlockCommands {
         }
     }
 
-    /// Runs `apply` with each text block's whole text selected, as one undo step.
-    static func forEachWholeBlock(_ ids: Set<String>, in editor: Editor, _ apply: (RangeSelection) throws -> Void) {
+    /// Whole blocks' text or background colour, which Anytype keeps on the block rather than its text.
+    static func setColor(_ color: MiddlewareColor?, background: Bool, of ids: Set<String>, in editor: Editor) {
         try? editor.update {
             for block in topLevelBlocks() where ids.contains(block.blockId) && !block.kind.isOpaque {
-                _ = try block.selectStart()
-                try LexicalPageMapper.select(block, 0, block, (block.getTextContent() as NSString).length)
-                guard let selection = try getSelection() as? RangeSelection else { continue }
-                try apply(selection)
+                let name = color?.flatName
+                if background { try block.setBackground(name) } else { try block.setColor(name) }
             }
         }
+    }
+
+    /// The colours the blocks share; nil where they differ or have none.
+    static func colors(of ids: Set<String>, in editor: Editor) -> (text: MiddlewareColor?, background: MiddlewareColor?) {
+        var texts: Set<String?> = [], backgrounds: Set<String?> = []
+        try? editor.read {
+            for block in topLevelBlocks() where ids.contains(block.blockId) {
+                texts.insert(block.color)
+                backgrounds.insert(block.background)
+            }
+        }
+        func shared(_ names: Set<String?>) -> MiddlewareColor? {
+            guard names.count == 1, let name = names.first ?? nil else { return nil }
+            return MiddlewareColor(rawValue: name)
+        }
+        return (shared(texts), shared(backgrounds))
     }
 
     /// Each selected block with the blocks nested under it, in page order. A block nested under another selected
@@ -266,5 +363,34 @@ enum BlockCommands {
         guard let selection = try? getSelection() as? RangeSelection, let nodes = try? selection.getNodes() else { return [] }
         var seen: Set<NodeKey> = []
         return nodes.compactMap { $0.getTopLevelElement() as? BlockNode }.filter { seen.insert($0.key).inserted }
+    }
+}
+
+/// Words moved within a line keep single spaces around them, as text dragged elsewhere in iOS does: the space
+/// they leave behind goes with them, and they land with a space on each side that needs one.
+private struct SmartSpacing {
+    let removed: NSRange
+    let before: String
+    let after: String
+
+    init(moving range: NSRange, to location: Int, in text: NSString) {
+        let moved = text.substring(with: range)
+        guard !moved.contains("\n"), !moved.hasPrefix(" "), !moved.hasSuffix(" ") else {
+            (removed, before, after) = (range, "", "")
+            return
+        }
+        func character(_ index: Int) -> String? {
+            index >= 0 && index < text.length ? text.substring(with: NSRange(location: index, length: 1)) : nil
+        }
+        let closing: [String?] = [".", ",", ";", ":", "!", "?", ")"]
+        func isGap(_ index: Int) -> Bool { [nil, " ", "\n"].contains(character(index)) }
+        // A word between two spaces takes one along; one before a full stop or the line's end takes the space before it.
+        switch (character(range.location - 1), character(NSMaxRange(range))) {
+        case (" ", " "): removed = NSRange(location: range.location, length: range.length + 1)
+        case (" ", let next) where next == nil || next == "\n" || closing.contains(next): removed = NSRange(location: range.location - 1, length: range.length + 1)
+        default: removed = range
+        }
+        before = isGap(location - 1) ? "" : " "
+        after = isGap(location) || closing.contains(character(location)) ? "" : " "
     }
 }

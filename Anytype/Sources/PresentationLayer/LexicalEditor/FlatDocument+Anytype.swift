@@ -45,10 +45,12 @@ extension FlatBlock {
                 kind: .text(style: text.contentType.raw),
                 text: text.text,
                 marks: text.marks.marks.map(Mark.init),
-                checked: text.checked
+                checked: text.checked,
+                color: text.color?.flatName,
+                background: info.backgroundColor?.flatName
             )
         } else {
-            self.init(id: info.id, depth: depth, kind: .opaque(tag: info.content.lexicalTag))
+            self.init(id: info.id, depth: depth, kind: .opaque(tag: info.content.lexicalTag), background: info.backgroundColor?.flatName)
         }
     }
 
@@ -59,16 +61,22 @@ extension FlatBlock {
 
     /// The block as the middleware creates it. Nil for a non-text block that can't be recreated from what's here.
     var information: BlockInformation? {
+        let background = background.flatMap(MiddlewareColor.init(rawValue:))
         if case let .opaque(tag) = kind {
-            return BlockContent(lexicalTag: tag).map { .empty(id: id, content: $0) }
+            return BlockContent(lexicalTag: tag).map { BlockInformation.empty(id: id, content: $0).updated(backgroundColor: background) }
         }
         let style = textStyle ?? .text
         let content = BlockText(
-            text: text, marks: marks.middleware, color: nil, contentType: style,
+            text: text, marks: marks.middleware, color: color.flatMap(MiddlewareColor.init(rawValue:)), contentType: style,
             checked: checked, iconEmoji: "", iconImage: ""
         )
-        return .empty(id: id, content: .text(content))
+        return BlockInformation.empty(id: id, content: .text(content)).updated(backgroundColor: background)
     }
+}
+
+extension MiddlewareColor {
+    /// The name a block keeps for its colour; the default colour is no colour.
+    var flatName: String? { self == .default ? nil : rawValue }
 }
 
 extension BlockText.Style {

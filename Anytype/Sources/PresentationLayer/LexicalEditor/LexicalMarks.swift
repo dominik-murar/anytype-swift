@@ -46,6 +46,35 @@ enum LexicalMarks {
             selection.style = MarkKey.encode(keys)
             return
         }
+        try forEachSelectedSpan { block, range, content in
+            let marks = Runs.setting(key, replacing: types, in: range, of: content.marks, text: content.text)
+            try LexicalPageMapper.setContent(of: block, text: content.text, marks: marks)
+        }
+    }
+
+    /// Bold and the like over a ranged selection, across blocks: on everywhere unless every selected character
+    /// has it already. Must run inside `editor.update`.
+    static func toggle(_ type: Int) throws {
+        try set(isEverywhere(type) ? nil : MarkKey(type: type), replacing: [type])
+    }
+
+    /// Whether every character of a ranged selection has a mark of `type`.
+    static func isEverywhere(_ type: Int) throws -> Bool {
+        var spans = 0, covered = 0
+        try forEachSelectedSpan(reselect: false) { _, range, content in
+            spans += 1
+            if isCovered(range, by: type, in: content) { covered += 1 }
+        }
+        return spans > 0 && covered == spans
+    }
+
+    /// Runs `apply` on each text block the selection touches, with the selected part of its text, then selects
+    /// the same text again, as `apply` may replace the blocks' text nodes.
+    private static func forEachSelectedSpan(
+        reselect: Bool = true,
+        _ apply: (BlockNode, Range<Int>, (text: String, marks: [Mark])) throws -> Void
+    ) throws {
+        guard let selection = try getSelection() as? RangeSelection else { return }
         let backward = try selection.isBackward()
         let start = backward ? selection.focus : selection.anchor
         let end = backward ? selection.anchor : selection.focus
@@ -58,14 +87,20 @@ enum LexicalMarks {
             if !current.kind.isOpaque {
                 let content = LexicalPageMapper.content(of: current)
                 let range = (current.key == first.key ? from : 0)..<(current.key == last.key ? to : content.text.utf16.count)
-                if !range.isEmpty {
-                    let marks = Runs.setting(key, replacing: types, in: range, of: content.marks, text: content.text)
-                    try LexicalPageMapper.setContent(of: current, text: content.text, marks: marks)
-                }
+                if !range.isEmpty { try apply(current, range, content) }
             }
             block = current.key == last.key ? nil : current.getNextSibling() as? BlockNode
         }
-        try LexicalPageMapper.select(first, from, last, to)
+        if reselect { try LexicalPageMapper.select(first, from, last, to) }
+    }
+
+    private static func isCovered(_ range: Range<Int>, by type: Int, in content: (text: String, marks: [Mark])) -> Bool {
+        var offset = 0
+        return Runs.make(text: content.text, marks: content.marks).allSatisfy { run in
+            let span = offset..<offset + run.text.utf16.count
+            offset = span.upperBound
+            return !span.overlaps(range) || run.text == "\n" || run.marks.contains { $0.type == type }
+        }
     }
 
     /// Replaces the selection with `text` carrying `key`, leaving the caret after it. Must run inside `editor.update`.

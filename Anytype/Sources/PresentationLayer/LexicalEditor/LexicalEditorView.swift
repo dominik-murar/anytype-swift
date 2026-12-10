@@ -116,6 +116,7 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
     private let attachments = AttachmentPicker()
     private lazy var chevrons = FoldChevrons(textView: lexicalView.textView, editor: editor)
     private lazy var blockSelection = BlockSelection(textView: lexicalView.textView)
+    private lazy var textDrag = TextDrag(textView: lexicalView.textView)
     private var document: (any BaseDocumentProtocol)?
     private var executor: BlockOpExecutor?
     /// The page as the middleware has it once every op we've queued lands. Local edits are diffed against it.
@@ -219,6 +220,10 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
             guard let self else { return ids }
             return BlockCommands.carriedIds(ids, in: editor)
         }
+        textDrag.onDrop = { [weak self] range, location in
+            guard let self else { return }
+            BlockCommands.moveText(range, to: location, in: lexicalView.textView.text, editor: editor)
+        }
         blockSelection.onMove = { [weak self] ids, beforeId in
             guard let self else { return }
             BlockCommands.moveBlocks(ids, before: beforeId, in: editor)
@@ -308,6 +313,7 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
     private func blockSelectionChanged() {
         chrome.selectedBlockCount = blockSelection.highlightedIds.count
         if blockSelection.isActive {
+            showColorsOfBlocks()
             showFormatPanel(false)
             lexicalView.textView.resignFirstResponder()
         } else {
@@ -320,9 +326,11 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
     }
 
     private func setColorOfBlocks(_ color: MiddlewareColor?, background: Bool) {
-        let type = background ? LexicalMarks.backgroundColor : LexicalMarks.textColor
-        let key = color.map { MarkKey(type: type, param: $0.rawValue) }
-        BlockCommands.forEachWholeBlock(blockSelection.highlightedIds, in: editor) { _ in try LexicalMarks.set(key, replacing: [type]) }
+        BlockCommands.setColor(color, background: background, of: blockSelection.highlightedIds, in: editor)
+    }
+
+    private func showColorsOfBlocks() {
+        (chrome.textColor, chrome.backgroundColor) = BlockCommands.colors(of: blockSelection.highlightedIds, in: editor)
     }
 
     private func copyBlocks() {
@@ -837,20 +845,30 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
             let colors = MarkKey.decode(style)
             return (
                 block?.textStyle,
-                Set(InlineFormat.allCases.filter { selection.hasFormat(type: $0.lexical) }),
+                Set(try InlineFormat.allCases.filter { try isOn($0, in: selection) }),
                 colors.first { $0.type == LexicalMarks.textColor }.flatMap { MiddlewareColor(rawValue: $0.param) },
                 colors.first { $0.type == LexicalMarks.backgroundColor }.flatMap { MiddlewareColor(rawValue: $0.param) }
             )
         }
         chrome.style = current?.0
         chrome.formats = current?.1 ?? []
-        chrome.textColor = current?.2
-        chrome.backgroundColor = current?.3
+        if blockSelection.isActive {
+            showColorsOfBlocks()
+        } else {
+            chrome.textColor = current?.2
+            chrome.backgroundColor = current?.3
+        }
         matchTypingAttributes(state)
         updateCards(textChanged: textChanged)
         chevrons.update()
         blockSelection.refresh()
         if chrome.find.isShown, textChanged { find() }
+    }
+
+    /// A caret shows what typing would use; a range, what covers all of it, as tapping that format removes it.
+    private func isOn(_ format: InlineFormat, in selection: RangeSelection) throws -> Bool {
+        guard !selection.isCollapsed(), let type = MarkFormat.type(of: format.lexical) else { return selection.hasFormat(type: format.lexical) }
+        return try LexicalMarks.isEverywhere(type)
     }
 
     /// An empty block has no text to carry its look, so UIKit gives its caret the previous line's: a body line

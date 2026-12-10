@@ -38,7 +38,8 @@ enum LexicalPageMapper {
         let content = node.kind.isOpaque ? (text: "", marks: []) : Runs.join(runs(in: node))
         return FlatBlock(
             id: node.blockId, depth: node.getIndent(), kind: node.kind,
-            text: content.text, marks: content.marks, checked: node.checked
+            text: content.text, marks: content.marks, checked: node.checked,
+            color: node.color, background: node.background
         )
     }
 
@@ -136,7 +137,7 @@ enum LexicalPageMapper {
     // MARK: Nodes
 
     private static func blockNode(_ block: FlatBlock) throws -> BlockNode {
-        let node = BlockNode(blockId: block.id, kind: block.kind, checked: block.checked)
+        let node = BlockNode(blockId: block.id, kind: block.kind, checked: block.checked, color: block.color, background: block.background)
         switch block.kind {
         case .text:
             try node.append(try textNodes(text: block.text, marks: block.marks))
@@ -186,6 +187,17 @@ enum LexicalPageMapper {
 enum MarkFormat {
     // Middleware mark types (Anytype_Model_Block.Content.Text.Mark.TypeEnum).
     private static let strikethrough = 0, keyboard = 1, italic = 2, bold = 3, underscored = 4
+
+    static func type(of format: TextFormatType) -> Int? {
+        switch format {
+        case .bold: bold
+        case .italic: italic
+        case .underline: underscored
+        case .strikethrough: strikethrough
+        case .code: keyboard
+        default: nil
+        }
+    }
 
     static func format(for keys: Set<MarkKey>) -> TextFormat {
         var format = TextFormat()

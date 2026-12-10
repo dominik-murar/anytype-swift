@@ -93,6 +93,10 @@ final class BlockOpExecutor {
             try await textService.setStyle(contextId: contextId, blockId: id, style: style)
         case let .setChecked(id, checked):
             try await textService.checked(contextId: contextId, blockId: id, newValue: checked)
+        case let .setColor(id, color):
+            try await blockService.setBlockColor(objectId: contextId, blockIds: [id], color: MiddlewareColor(flatName: color))
+        case let .setBackground(id, color):
+            try await blockService.setBackgroundColor(objectId: contextId, blockIds: [id], color: MiddlewareColor(flatName: color))
         case let .delete(ids):
             try await blockService.delete(contextId: contextId, blockIds: ids)
         }
@@ -106,6 +110,12 @@ final class BlockOpExecutor {
     enum ExecutorError: Error {
         case cannotCreateNonTextBlock
         case unknownStyle(Int)
+    }
+}
+
+private extension MiddlewareColor {
+    init(flatName: String?) {
+        self = flatName.flatMap(MiddlewareColor.init(rawValue:)) ?? .default
     }
 }
 

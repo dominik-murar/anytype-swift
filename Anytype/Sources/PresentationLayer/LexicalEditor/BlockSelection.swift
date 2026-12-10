@@ -24,6 +24,7 @@ final class BlockSelection: NSObject, UIGestureRecognizerDelegate {
     private var pressStart: CGPoint?
     private var drag: Drag?
     private let slotFeedback = UISelectionFeedbackGenerator()
+    private lazy var scroller = EdgeScroller(scrollView: textView) { [weak self] in self?.move(to: $0) }
 
     init(textView: UITextView) {
         self.textView = textView
@@ -119,9 +120,6 @@ final class BlockSelection: NSObject, UIGestureRecognizerDelegate {
         /// The slot the blocks were lifted from, when they sit together; dropping there changes nothing.
         let home: Slot?
         var slot: Slot?
-        /// The finger's height on screen, kept for scrolling while it rests near an edge.
-        var screenY: CGFloat
-        let scroller: CADisplayLink
 
         func isHome(_ slot: Slot) -> Bool {
             home.map { $0.beforeId == slot.beforeId } ?? false
@@ -139,7 +137,7 @@ final class BlockSelection: NSObject, UIGestureRecognizerDelegate {
             startDrag(at: point)
         }
         guard var drag else { return }
-        drag.screenY = point.y - textView.contentOffset.y
+        scroller.follow(point)
         drag.lifted.frame.origin.y = point.y - drag.grab
         let slot = drag.slots.min { abs($0.y - point.y) < abs($1.y - point.y) }
         if let slot, slot.y != drag.slot?.y {
@@ -164,13 +162,11 @@ final class BlockSelection: NSObject, UIGestureRecognizerDelegate {
         indicator.backgroundColor = .Control.accent100
         indicator.layer.cornerRadius = 1
         textView.addSubview(indicator)
-        let scroller = CADisplayLink(target: self, selector: #selector(scrollNearEdges))
-        scroller.add(to: .main, forMode: .common)
         slotFeedback.selectionChanged()
         slotFeedback.prepare()
         drag = Drag(
             lifted: lifted, indicator: indicator, grab: point.y - first.minY, slots: slots(ranges, moving: selected),
-            home: home(ranges, moving: selected), slot: nil, screenY: point.y - textView.contentOffset.y, scroller: scroller
+            home: home(ranges, moving: selected), slot: nil
         )
     }
 
@@ -211,20 +207,6 @@ final class BlockSelection: NSObject, UIGestureRecognizerDelegate {
         return Slot(beforeId: rest.first?.id, y: 0)
     }
 
-    @objc private func scrollNearEdges() {
-        guard let drag else { return }
-        let edge: CGFloat = 90
-        let visible = textView.bounds.height
-        let step: CGFloat = drag.screenY < edge ? -8 : drag.screenY > visible - edge ? 8 : 0
-        guard step != 0 else { return }
-        let top = -textView.adjustedContentInset.top
-        let bottom = max(top, textView.contentSize.height - visible + textView.adjustedContentInset.bottom)
-        let offset = min(max(textView.contentOffset.y + step, top), bottom)
-        guard offset != textView.contentOffset.y else { return }
-        textView.contentOffset.y = offset
-        move(to: CGPoint(x: 0, y: drag.screenY + offset))
-    }
-
     private func drop() {
         if let drag, let slot = drag.slot, !drag.isHome(slot) {
             onMove(Set(ids), slot.beforeId)
@@ -235,7 +217,7 @@ final class BlockSelection: NSObject, UIGestureRecognizerDelegate {
     private func endDrag() {
         pressStart = nil
         guard let drag else { return }
-        drag.scroller.invalidate()
+        scroller.stop()
         drag.lifted.removeFromSuperview()
         drag.indicator.removeFromSuperview()
         self.drag = nil

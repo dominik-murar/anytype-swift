@@ -7,6 +7,8 @@ import UIKit
 /// backgrounds drawn beside the text. Markers are drawn rather than typed, so they're never part of the text.
 enum BlockAppearance {
     static let markerKey = NSAttributedString.Key("anytypeBlockMarker")
+    /// A whole block's background colour, as "colour|blockId" so neighbouring blocks get a box each.
+    static let backgroundKey = NSAttributedString.Key("anytypeBlockBackground")
     /// On every block, so it can be found in the text view.
     static let blockKey = NSAttributedString.Key("anytypeBlockId")
     static let indentSize = 24
@@ -21,13 +23,19 @@ enum BlockAppearance {
         .lineSpacing: lineSpacing,
     ] }
 
-    static func attributes(kind: FlatBlock.Kind, checked: Bool, blockId: String) -> [NSAttributedString.Key: Any] {
+    static func attributes(
+        kind: FlatBlock.Kind, checked: Bool, color: String?, background: String?, blockId: String
+    ) -> [NSAttributedString.Key: Any] {
         guard case let .text(raw) = kind, let style = BlockText.Style(raw: raw) else {
             return [.font: body, blockKey: blockId]
         }
+        let ink = color.flatMap(MiddlewareColor.init(rawValue:)).map(UIColor.Dark.uiColor(from:)) ?? ink
         var attributes: [NSAttributedString.Key: Any] = [
             .font: font(for: style), .foregroundColor: ink, .lineSpacing: lineSpacing, blockKey: blockId,
         ]
+        if let background {
+            attributes[backgroundKey] = "\(background)|\(blockId)"
+        }
         if let marker = Marker(style: style, checked: checked) {
             attributes[markerKey] = marker.value(blockId)
             attributes[.paddingHead] = marker.padding
@@ -38,8 +46,19 @@ enum BlockAppearance {
         return attributes
     }
 
-    /// Draws behind the text (quote bars, callout and code backgrounds) and beside it (bullets, numbers, boxes).
+    /// Draws behind the text (block backgrounds, quote bars, callout and code boxes) and beside it (bullets,
+    /// numbers, boxes).
     static func registerDrawing(on editor: Editor, numbers: ListNumbers) throws {
+        try editor.registerCustomDrawing(customAttribute: backgroundKey, layer: .background, granularity: .contiguousParagraphs) {
+            _, value, layoutManager, _, characterRange, _, rect, firstLine in
+            let look = look(at: characterRange.location, in: layoutManager)
+            guard let color = backgroundColor(value), !hasBox(look) else { return }
+            let padding = look[markerKey].flatMap(Marker.init(value:))?.padding ?? 0
+            let blockStart = textStartX(layoutManager: layoutManager, characterIndex: characterRange.location, firstLine: firstLine) - padding
+            color.setFill()
+            let box = CGRect(x: blockStart - 8, y: rect.minY - 2, width: firstLine.maxX - blockStart + 4, height: rect.height + 4)
+            UIBezierPath(roundedRect: box, cornerRadius: 8).fill()
+        }
         try editor.registerCustomDrawing(customAttribute: markerKey, layer: .background, granularity: .contiguousParagraphs) {
             _, value, layoutManager, _, characterRange, _, rect, firstLine in
             guard let marker = Marker(value: value) else { return }
@@ -49,7 +68,8 @@ enum BlockAppearance {
                 UIColor.tertiaryLabel.setFill()
                 UIBezierPath(roundedRect: CGRect(x: textStart - 14, y: rect.minY + 2, width: 3, height: rect.height - 4), cornerRadius: 1.5).fill()
             case .callout, .code:
-                (marker == .code ? UIColor.tertiarySystemFill : UIColor.secondarySystemFill).setFill()
+                let background = look(at: characterRange.location, in: layoutManager)[backgroundKey].flatMap(backgroundColor)
+                (background ?? (marker == .code ? UIColor.tertiarySystemFill : UIColor.secondarySystemFill)).setFill()
                 let box = CGRect(x: textStart - 10, y: rect.minY - 4, width: firstLine.maxX - textStart + 4, height: rect.height + 8)
                 UIBezierPath(roundedRect: box, cornerRadius: 8).fill()
             default:
@@ -72,6 +92,18 @@ enum BlockAppearance {
             let x = textStart - marker.padding + (marker.padding - size.width) / 2 - 2
             (symbol as NSString).draw(at: CGPoint(x: x, y: baseline - font.ascender), withAttributes: attributes)
         }
+    }
+
+    /// Anytype's soft block background for a "colour|blockId" value.
+    private static func backgroundColor(_ value: Any) -> UIColor? {
+        guard let name = (value as? String)?.split(separator: "|").first,
+              let color = MiddlewareColor(rawValue: String(name)) else { return nil }
+        return UIColor.VeryLight.uiColor(from: color)
+    }
+
+    /// Callouts and code already sit in a box, which takes the block's background instead.
+    private static func hasBox(_ look: [NSAttributedString.Key: Any]) -> Bool {
+        [.callout, .code].contains(look[markerKey].flatMap(Marker.init(value:)))
     }
 
     /// The attributes at `index`, or at the end of the text the empty last block's, which has no characters.

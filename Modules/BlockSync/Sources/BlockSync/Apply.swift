@@ -24,6 +24,10 @@ extension FlatDocument {
                 content[id]?.kind = .text(style: style)
             case let .setChecked(id, checked):
                 content[id]?.checked = checked
+            case let .setColor(id, color):
+                content[id]?.color = color
+            case let .setBackground(id, color):
+                content[id]?.background = color
             case let .delete(ids):
                 ids.forEach { tree.remove($0) }
             }

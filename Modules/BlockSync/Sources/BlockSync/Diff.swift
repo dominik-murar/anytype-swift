@@ -69,9 +69,11 @@ public enum Diff {
             ops.append(.setText(id: title.id, text: title.text, marks: title.marks))
         }
         for block in new.blocks {
-            guard let before = oldBlocks[block.id], case let .text(style) = block.kind, case let .text(oldStyle) = before.kind else {
-                continue
+            guard let before = oldBlocks[block.id] else { continue }
+            if block.background != before.background {
+                ops.append(.setBackground(id: block.id, color: block.background))
             }
+            guard case let .text(style) = block.kind, case let .text(oldStyle) = before.kind else { continue }
             if block.text != before.text || block.marks != before.marks {
                 ops.append(.setText(id: block.id, text: block.text, marks: block.marks))
             }
@@ -80,6 +82,9 @@ public enum Diff {
             }
             if block.checked != before.checked {
                 ops.append(.setChecked(id: block.id, checked: block.checked))
+            }
+            if block.color != before.color {
+                ops.append(.setColor(id: block.id, color: block.color))
             }
         }
         return ops

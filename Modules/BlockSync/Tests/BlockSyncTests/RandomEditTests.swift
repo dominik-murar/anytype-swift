@@ -37,7 +37,7 @@ struct RandomEditTests {
     private func edit(_ doc: inout FlatDocument, _ rng: inout SplitMix64, _ ids: inout IdSource) {
         let count = doc.blocks.count
         let index = count > 0 ? Int.random(in: 0..<count, using: &rng) : 0
-        switch Int.random(in: 0...9, using: &rng) {
+        switch Int.random(in: 0...10, using: &rng) {
         case 0 where count > 0: // type
             doc.blocks[index].text += randomText(&rng)
         case 1 where count > 0: // Enter: the original keeps the head, a new block gets the tail
@@ -62,6 +62,9 @@ struct RandomEditTests {
             doc.blocks[index].kind = .text(style: randomStyle(&rng))
         case 8 where count > 0: // tick
             doc.blocks[index].checked.toggle()
+        case 9 where count > 0: // colour the block's text or background, or take it off
+            let color = ["red", "blue", nil].randomElement(using: &rng)!
+            if Bool.random(using: &rng) { doc.blocks[index].color = color } else { doc.blocks[index].background = color }
         default: // paste a new block
             let depth = Int.random(in: 0...2, using: &rng)
             doc.blocks.insert(block(ids.make(), randomText(&rng), depth: depth), at: count > 0 ? index : 0)

@@ -25,8 +25,9 @@ public class LayoutManager: NSLayoutManager, @unchecked Sendable {
   }
 
   override public func drawBackground(forGlyphRange drawingGlyphRange: NSRange, at origin: CGPoint) {
-    super.drawBackground(forGlyphRange: drawingGlyphRange, at: origin)
+    // ANYTYPE: custom backgrounds (block boxes) first, so text highlights are drawn over them, not hidden.
     draw(forGlyphRange: drawingGlyphRange, at: origin, handlers: customDrawingBackground)
+    super.drawBackground(forGlyphRange: drawingGlyphRange, at: origin)
   }
 
   override public func drawGlyphs(forGlyphRange drawingGlyphRange: NSRange, at origin: CGPoint) {

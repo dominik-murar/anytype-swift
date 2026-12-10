@@ -17,6 +17,10 @@ public enum BlockOp: Equatable, Sendable {
     case setText(id: String, text: String, marks: [Mark])
     case setStyle(id: String, style: Int)
     case setChecked(id: String, checked: Bool)
+    /// The whole text block's text colour; nil takes it off.
+    case setColor(id: String, color: String?)
+    /// Any block's background colour; nil takes it off.
+    case setBackground(id: String, color: String?)
     /// Deletes the blocks and everything under them.
     case delete(ids: [String])
 }

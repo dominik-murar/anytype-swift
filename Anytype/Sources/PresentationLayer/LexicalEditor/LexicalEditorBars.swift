@@ -370,7 +370,7 @@ struct LexicalFindBar: View {
 /// place, floating with rounded corners.
 struct LexicalFormatPanel: View {
     let chrome: LexicalEditorChrome
-    /// A link needs a stretch of text, so it's left out for whole blocks.
+    /// A link needs a stretch of text, so it's left out for whole blocks, whose highlight is their background.
     var showsLink = true
 
     var body: some View {
@@ -384,7 +384,7 @@ struct LexicalFormatPanel: View {
                 .init(symbol: format.symbol, isOn: chrome.formats.contains(format)) { chrome.run(.toggle(format)) }
             } + (showsLink ? [.init(symbol: "link", isOn: false) { chrome.run(.editLink) }] : []))
             ColorRow(title: "Text", selected: chrome.textColor, background: false, chrome: chrome)
-            ColorRow(title: "Highlight", selected: chrome.backgroundColor, background: true, chrome: chrome)
+            ColorRow(title: showsLink ? "Highlight" : "Background", selected: chrome.backgroundColor, background: true, chrome: chrome)
         }
         .padding(20)
         .background(Color(.systemBackground).opacity(0.001))

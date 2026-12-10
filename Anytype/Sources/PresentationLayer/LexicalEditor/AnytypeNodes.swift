@@ -12,13 +12,21 @@ final class BlockNode: ElementNode {
     private(set) var blockId: String
     private(set) var kind: FlatBlock.Kind
     private(set) var checked: Bool
+    /// The whole block's text and background colours, as middleware colour names.
+    private(set) var color: String?
+    private(set) var background: String?
     /// The blocks folded away under this one. They are part of the page, just not of the editor's text.
     private(set) var folded: [FlatBlock] = []
 
-    init(blockId: String, kind: FlatBlock.Kind, checked: Bool = false, key: NodeKey? = nil) {
+    init(
+        blockId: String, kind: FlatBlock.Kind, checked: Bool = false, color: String? = nil, background: String? = nil,
+        key: NodeKey? = nil
+    ) {
         self.blockId = blockId
         self.kind = kind
         self.checked = checked
+        self.color = color
+        self.background = background
         super.init(key)
     }
 
@@ -29,6 +37,8 @@ final class BlockNode: ElementNode {
         blockId = ""
         kind = style.map { .text(style: $0) } ?? .opaque(tag: tag)
         checked = try container.decodeIfPresent(Bool.self, forKey: .checked) ?? false
+        color = try container.decodeIfPresent(String.self, forKey: .color)
+        background = try container.decodeIfPresent(String.self, forKey: .background)
         folded = try container.decodeIfPresent([FlatBlock].self, forKey: .folded) ?? []
         try super.init(from: decoder)
     }
@@ -41,6 +51,8 @@ final class BlockNode: ElementNode {
         case let .opaque(tag): try container.encode(tag, forKey: .tag)
         }
         try container.encode(checked, forKey: .checked)
+        try container.encodeIfPresent(color, forKey: .color)
+        try container.encodeIfPresent(background, forKey: .background)
         if !folded.isEmpty {
             try container.encode(folded, forKey: .folded)
         }
@@ -49,7 +61,7 @@ final class BlockNode: ElementNode {
     override class func getType() -> NodeType { nodeType }
 
     override func clone() -> Self {
-        let copy = Self(blockId: blockId, kind: kind, checked: checked, key: key)
+        let copy = Self(blockId: blockId, kind: kind, checked: checked, color: color, background: background, key: key)
         copy.folded = folded
         return copy
     }
@@ -63,9 +75,11 @@ final class BlockNode: ElementNode {
     func setKind(_ kind: FlatBlock.Kind) throws { try getWritable().kind = kind }
     func setChecked(_ checked: Bool) throws { try getWritable().checked = checked }
     func setFolded(_ folded: [FlatBlock]) throws { try getWritable().folded = folded }
+    func setColor(_ color: String?) throws { try getWritable().color = color }
+    func setBackground(_ background: String?) throws { try getWritable().background = background }
 
     override func getAttributedStringAttributes(theme: Theme) -> [NSAttributedString.Key: Any] {
-        BlockAppearance.attributes(kind: kind, checked: checked, blockId: blockId)
+        BlockAppearance.attributes(kind: kind, checked: checked, color: color, background: background, blockId: blockId)
     }
 
     /// Enter: lists continue (a new checkbox starts unticked); headings, quotes and callouts continue as text.
@@ -86,6 +100,8 @@ final class BlockNode: ElementNode {
         case checked = "anytypeChecked"
         case tag = "anytypeTag"
         case folded = "anytypeFolded"
+        case color = "anytypeColor"
+        case background = "anytypeBackground"
     }
 }
 

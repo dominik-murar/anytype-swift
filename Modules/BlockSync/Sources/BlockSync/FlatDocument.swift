@@ -17,20 +17,29 @@ public struct FlatBlock: Equatable, Sendable, Codable {
     public var text: String
     public var marks: [Mark]
     public var checked: Bool
+    /// The whole block's text and background colours, as middleware colour names; nil for none.
+    public var color: String?
+    public var background: String?
 
     /// Marks are stored in canonical form, so comparing two blocks never trips over equivalent mark lists.
-    public init(id: String, depth: Int = 0, kind: Kind, text: String = "", marks: [Mark] = [], checked: Bool = false) {
+    public init(
+        id: String, depth: Int = 0, kind: Kind, text: String = "", marks: [Mark] = [], checked: Bool = false,
+        color: String? = nil, background: String? = nil
+    ) {
         self.id = id
         self.depth = depth
         self.kind = kind
         self.text = text
         self.marks = Runs.normalized(marks, in: text)
         self.checked = checked
+        self.color = color
+        self.background = background
     }
 
     /// Everything the diff compares, apart from position.
     public func hasSameContent(as other: FlatBlock) -> Bool {
         kind == other.kind && text == other.text && marks == other.marks && checked == other.checked
+            && color == other.color && background == other.background
     }
 }
 
@@ -60,11 +69,12 @@ public struct FlatDocument: Equatable, Sendable {
         }
     }
 
-    /// Same blocks in the same places with the same style and checkbox: only text or marks differ. The editor
-    /// waits for a pause in typing before sending such a change and sends anything else at once.
+    /// Same blocks in the same places with the same style, checkbox and colours: only text or marks differ. The
+    /// editor waits for a pause in typing before sending such a change and sends anything else at once.
     public func hasSameShape(as other: FlatDocument) -> Bool {
         blocks.count == other.blocks.count && zip(blocks, other.blocks).allSatisfy { mine, theirs in
             mine.id == theirs.id && mine.depth == theirs.depth && mine.kind == theirs.kind && mine.checked == theirs.checked
+                && mine.color == theirs.color && mine.background == theirs.background
         }
     }
 

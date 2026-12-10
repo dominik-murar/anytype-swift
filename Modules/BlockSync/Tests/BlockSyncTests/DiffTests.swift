@@ -130,6 +130,22 @@ struct DiffTests {
         #expect(!page([block("a", "hel", style: Style.bulleted)]).hasSameShape(as: old))
     }
 
+    @Test func colouringBlocksSendsTheirColoursAtOnce() {
+        let old = page([block("a", "one"), FlatBlock(id: "f", kind: .opaque(tag: "file"))])
+        var new = old
+        new.blocks[0].color = "red"
+        new.blocks[1].background = "yellow"
+        #expect(!new.hasSameShape(as: old))
+        #expect(Diff.ops(from: old, to: new) == [
+            .setColor(id: "a", color: "red"),
+            .setBackground(id: "f", color: "yellow"),
+        ])
+        #expect(Diff.ops(from: new, to: old) == [
+            .setColor(id: "a", color: nil),
+            .setBackground(id: "f", color: nil),
+        ])
+    }
+
     @Test func longestIncreasingRun() {
         #expect(Diff.longestIncreasingRun([]) == [])
         #expect(Diff.longestIncreasingRun([3, 0, 1, 2]) == [1, 2, 3])
