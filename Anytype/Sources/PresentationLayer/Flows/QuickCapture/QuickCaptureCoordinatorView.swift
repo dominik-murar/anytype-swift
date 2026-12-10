@@ -1,3 +1,4 @@
+import AnytypeCore
 import Foundation
 import SwiftUI
 import Services
@@ -15,7 +16,8 @@ struct QuickCaptureCoordinatorView: View {
 
     var body: some View {
         content
-            .ignoresSafeArea(.keyboard)
+            // The old editor makes its own room for the keyboard; the new one's bottom bar needs SwiftUI to.
+            .ignoresSafeArea(.keyboard, edges: FeatureFlags.lexicalEditor ? [] : .all)
             .onAppear {
                 model.dismiss = dismiss
             }
@@ -60,6 +62,7 @@ struct QuickCaptureCoordinatorView: View {
     private var content: some View {
         if let editorData = model.editorData {
             EditorPageCoordinatorView(data: editorData, showHeader: false)
+                .environment(model.editorChrome)
                 .id(editorData.objectId)
                 .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidBeginEditingNotification)) {
                     model.onTextEditingBegan($0)
@@ -203,6 +206,10 @@ struct QuickCaptureCoordinatorView: View {
                 .renderingMode(.template)
                 .foregroundStyle(Color.Control.primary)
                 .frame(width: 44, height: 44)
+        } additionalMenuItems: {
+            if FeatureFlags.lexicalEditor {
+                LexicalMenuItems(chrome: model.editorChrome)
+            }
         }
         .glassEffectInteractiveIOS26(in: Circle())
         .disabled(model.isInteractionLocked)

@@ -34,6 +34,7 @@ final class SetObjectCreationSettingsCoordinator:
         onSetAsDefaultTemplate: @escaping (String) -> Void,
         completion: (() -> Void)?
     ) {
+        let chrome = LexicalEditorChrome()
         let editorView = EditorPageCoordinatorView(
             data: EditorPageObject(
                 objectId: setting.templateId,
@@ -42,6 +43,7 @@ final class SetObjectCreationSettingsCoordinator:
             ),
             showHeader: false
         )
+        .environment(chrome)
 
         self.useAsTemplateAction = onSetAsDefaultTemplate
 
@@ -49,6 +51,7 @@ final class SetObjectCreationSettingsCoordinator:
             editorViewController: UIHostingController(rootView: editorView),
             objectId: setting.templateId,
             spaceId: setting.spaceId,
+            chrome: chrome,
             output: self,
             onSelectTemplateTap: onTemplateSelection
         )

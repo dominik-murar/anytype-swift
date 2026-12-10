@@ -14,8 +14,6 @@ final class ChangeTypeAccessoryViewModel {
 
     let quickCapture: Bool
 
-    private let router: any EditorRouterProtocol
-    private let handler: any BlockActionHandlerProtocol
     private let document: any BaseDocumentProtocol
 
     @Injected(\.typesService)
@@ -29,14 +27,7 @@ final class ChangeTypeAccessoryViewModel {
     private var lastClassifiedText = ""
     private var suggestionTask: Task<Void, Never>?
 
-    init(
-        router: some EditorRouterProtocol,
-        handler: some BlockActionHandlerProtocol,
-        document: some BaseDocumentProtocol,
-        quickCapture: Bool = false
-    ) {
-        self.router = router
-        self.handler = handler
+    init(document: some BaseDocumentProtocol, quickCapture: Bool = false) {
         self.document = document
         self.quickCapture = quickCapture
         self.isTypesViewVisible = quickCapture
@@ -55,16 +46,6 @@ final class ChangeTypeAccessoryViewModel {
         isTypesViewVisible.toggle()
     }
     
-    func onSearchTap() {
-        router.showTypeSearchForObjectCreation(
-            selectedObjectId: document.details?.type,
-            settings: quickCapture ? .quickCaptureObjectCreation : .newObjectCreation,
-            onSelect: { [weak self] result in
-                self?.onTypeSelected(result: result)
-            }
-        )
-    }
-
     private func onTypeSelected(result: TypeSelectionResult) {
         onTypeSelected?(result)
     }

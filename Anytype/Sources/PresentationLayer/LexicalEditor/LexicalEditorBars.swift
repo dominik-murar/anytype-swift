@@ -56,35 +56,41 @@ struct LexicalTopBar: View {
                     .foregroundStyle(Color.primary)
                     .frame(width: 44, height: 44)
             } additionalMenuItems: {
-                if FeatureFlags.noteFont {
-                    noteFontItems
-                }
-                Button { chrome.run(.showFind(true)) } label: {
-                    Label("Find in Page", systemImage: "magnifyingglass")
-                }
+                LexicalMenuItems(chrome: chrome)
             }
         }
         .padding(.horizontal, 6)
         .glassEffectInteractiveIOS26(in: Capsule())
     }
+}
 
-    @ViewBuilder
-    private var noteFontItems: some View {
-        NoteFontPicker(selection: Binding(get: { chrome.noteFont.font }, set: { chrome.run(.setNoteFont($0)) }))
-        if chrome.noteFont.differsFromType {
-            Button { chrome.run(.useNoteFontForType) } label: {
-                Label(Loc.NoteFont.useForAll(chrome.noteFont.typeName), systemImage: "square.on.square")
+/// The editor's own entries in a "…" menu, ours or the host's.
+struct LexicalMenuItems: View {
+    let chrome: LexicalEditorChrome
+
+    var body: some View {
+        if FeatureFlags.noteFont {
+            NoteFontPicker(selection: Binding(get: { chrome.noteFont.font }, set: { chrome.run(.setNoteFont($0)) }))
+            if chrome.noteFont.differsFromType {
+                Button { chrome.run(.useNoteFontForType) } label: {
+                    Label(Loc.NoteFont.useForAll(chrome.noteFont.typeName), systemImage: "square.on.square")
+                }
             }
+            Divider()
         }
-        Divider()
+        Button { chrome.run(.showFind(true)) } label: {
+            Label("Find in Page", systemImage: "magnifyingglass")
+        }
     }
 }
 
 /// The bottom bar, copied from Notes. While typing it's a full-width ribbon above the keyboard; otherwise a
 /// "/" and "@" capsule in the corner, with a new-page circle opposite, sized like Notes. The slash and mention cards and the find bar take its place while
 /// open, and it hides while the Format card is open.
+/// With no top bar above the page, it carries undo, redo and Done as well.
 struct LexicalBottomBar: View {
     let chrome: LexicalEditorChrome
+    let showHeader: Bool
 
     var body: some View {
         Group {
@@ -99,7 +105,7 @@ struct LexicalBottomBar: View {
             } else if let query = chrome.mentionQuery {
                 LexicalMentionCard(chrome: chrome, query: query)
             } else if chrome.isEditing {
-                if !chrome.isEditingTitle { ribbon }
+                editingBars
             } else {
                 HStack {
                     if chrome.readonlyReason == nil {
@@ -112,7 +118,8 @@ struct LexicalBottomBar: View {
                     }
                     Spacer()
                     // A viewer can't add pages to the space; a locked or binned page doesn't stop anyone else.
-                    if chrome.readonlyReason != .spaceIsReadonly {
+                    // A hosted page stays in its host, so it has nowhere to open a new one.
+                    if showHeader, chrome.readonlyReason != .spaceIsReadonly {
                         BarIcon(symbol: "square.and.pencil", label: "New page", large: true) { chrome.run(.newPage) }
                             .glassEffectInteractiveIOS26(in: Circle())
                     }
@@ -138,6 +145,9 @@ struct LexicalBottomBar: View {
                 BarIcon(symbol: "plus.square.on.square", label: "Duplicate") { chrome.run(.duplicateBlocks) }
                 BarIcon(symbol: "arrowshape.turn.up.right", label: "Move to") { chrome.run(.moveBlocksToPage) }
                 BarIcon(symbol: "trash", label: "Delete", tint: .red) { chrome.run(.deleteBlocks) }
+                if !showHeader {
+                    BarIcon(symbol: "checkmark", label: "Done") { chrome.run(.endEditing) }
+                }
             }
             .frame(maxWidth: .infinity)
             .frame(height: 56)
@@ -145,9 +155,29 @@ struct LexicalBottomBar: View {
         }
     }
 
+    private var editingBars: some View {
+        VStack(spacing: 8) {
+            if let types = chrome.typeSuggestions {
+                HorizonalTypeListView(viewModel: types)
+                    .clipShape(Capsule())
+                    .glassEffectInteractiveIOS26(in: Capsule())
+            }
+            HStack(spacing: 8) {
+                if chrome.isEditingTitle { Spacer() } else { ribbon }
+                if !showHeader {
+                    GlassIconButton(symbol: "checkmark", label: "Done", prominent: true) { chrome.run(.endEditing) }
+                }
+            }
+        }
+    }
+
     private var ribbon: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 14) {
+                if !showHeader {
+                    BarIcon(symbol: "arrow.uturn.backward", label: "Undo") { chrome.run(.undo) }.disabled(!chrome.canUndo)
+                    BarIcon(symbol: "arrow.uturn.forward", label: "Redo") { chrome.run(.redo) }.disabled(!chrome.canRedo)
+                }
                 SlashIcon { chrome.run(.startSlash) }
                 BarIcon(symbol: "textformat", label: "Format") { chrome.run(.showFormatPanel(true)) }
                 ListMenu(chrome: chrome)

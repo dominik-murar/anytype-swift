@@ -13,9 +13,24 @@ enum EditingRules {
         for command: CommandType in [.insertText, .insertParagraph, .paste, .cut, .deleteCharacter, .deleteWord, .deleteLine] {
             _ = editor.registerCommand(type: command, listener: { _ in (try? BlockFolding.reveal()) ?? false }, priority: .Critical)
         }
+        for command: CommandType in [.insertText, .insertParagraph, .paste] {
+            _ = editor.registerCommand(type: command, listener: { _ in
+                try? startFirstBlock()
+                return false
+            }, priority: .Critical)
+        }
         _ = editor.registerCommand(type: .insertText, listener: { handleEnter($0) }, priority: .High)
         _ = editor.registerCommand(type: .insertParagraph, listener: { _ in handleEnter("\n") }, priority: .High)
         _ = editor.registerCommand(type: .deleteCharacter, listener: { _ in handleBackspace(toTitle: toTitle) }, priority: .High)
+    }
+
+    /// Typed into a page with no blocks, Lexical wraps the first character in a paragraph and leaves the caret before it.
+    /// So the block is made first, and the command goes on to fill it.
+    private static func startFirstBlock() throws {
+        guard let root = getRoot(), root.getChildrenSize() == 0 else { return }
+        let block = BlockNode(blockId: BlockIdGenerator.mint(), kind: BlockNode.textKind)
+        try root.append([block])
+        _ = try block.selectStart()
     }
 
     // MARK: Transforms

@@ -23,16 +23,15 @@ struct AccessoryViewBuilder {
         
         let markupViewModel = MarkupAccessoryViewModel()
         
-        let changeTypeViewModel = ChangeTypeAccessoryViewModel(
-            router: router,
-            handler: actionHandler,
-            document: document,
-            quickCapture: quickCapture
-        )
+        let changeTypeViewModel = ChangeTypeAccessoryViewModel(document: document, quickCapture: quickCapture)
         let typeListViewModel = HorizonalTypeListViewModel(
             itemProvider: changeTypeViewModel, 
             onSearchTap: { [weak changeTypeViewModel] in
-                changeTypeViewModel?.onSearchTap()
+                router.showTypeSearchForObjectCreation(
+                    selectedObjectId: document.details?.type,
+                    settings: quickCapture ? .quickCaptureObjectCreation : .newObjectCreation,
+                    onSelect: { changeTypeViewModel?.onTypeSelected?($0) }
+                )
             },
             onPasteTap: { [weak changeTypeViewModel] in
                 changeTypeViewModel?.onTypeSelected?(.createFromPasteboard)

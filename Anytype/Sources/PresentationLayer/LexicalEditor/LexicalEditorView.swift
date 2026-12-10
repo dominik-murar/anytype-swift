@@ -12,7 +12,11 @@ import UniformTypeIdentifiers
 struct LexicalEditorView: View {
     let data: EditorPageObject
     let output: (any EditorPageModuleOutput)?
-    @State private var chrome = LexicalEditorChrome()
+    /// False where the screen around the page has its own header: quick capture, version history, templates.
+    let showHeader: Bool
+    /// A host with its own "…" menu shares the chrome, so that menu can hold the editor's entries.
+    @Environment(LexicalEditorChrome.self) private var hostChrome: LexicalEditorChrome?
+    @State private var ownChrome = LexicalEditorChrome()
     @State private var settingsOutput: LexicalSettingsOutput
     @State private var globalSearch: GlobalSearchModuleData?
     @State private var linkPicker: LinkToObjectSearchModuleData?
@@ -20,25 +24,30 @@ struct LexicalEditorView: View {
     @State private var showsLegacyEditor = false
     @Environment(\.dismiss) private var dismiss
 
-    init(data: EditorPageObject, output: (any EditorPageModuleOutput)?) {
+    private var chrome: LexicalEditorChrome { hostChrome ?? ownChrome }
+
+    init(data: EditorPageObject, output: (any EditorPageModuleOutput)?, showHeader: Bool) {
         self.data = data
         self.output = output
+        self.showHeader = showHeader
         self._settingsOutput = State(initialValue: LexicalSettingsOutput(data: data, output: output))
     }
 
     var body: some View {
         ZStack {
             GeometryReader { geometry in
-                LexicalEditorRepresentable(data: data, chrome: chrome, routes: routes, safeArea: geometry.safeAreaInsets)
+                LexicalEditorRepresentable(data: data, chrome: chrome, routes: routes, showHeader: showHeader, safeArea: geometry.safeAreaInsets)
                     // The text view scrolls under the bars and the keyboard, so it insets its own content.
                     .ignoresSafeArea()
             }
             // Without this the safe area includes the keyboard, which the text view already makes room for.
             .ignoresSafeArea(.keyboard)
             VStack(spacing: 0) {
-                LexicalTopBar(chrome: chrome, objectId: data.objectId, spaceId: data.spaceId, settingsOutput: settingsOutput) { dismiss() }
+                if showHeader {
+                    LexicalTopBar(chrome: chrome, objectId: data.objectId, spaceId: data.spaceId, settingsOutput: settingsOutput) { dismiss() }
+                }
                 Spacer(minLength: 0)
-                LexicalBottomBar(chrome: chrome)
+                LexicalBottomBar(chrome: chrome, showHeader: showHeader)
             }
         }
             .homeBottomPanelHidden(true, animated: false)
@@ -46,9 +55,9 @@ struct LexicalEditorView: View {
             .sheet(item: $globalSearch) { GlobalSearchView(data: $0) }
             .sheet(item: $linkPicker) { LinkToObjectSearchView(data: $0) { output?.showEditorScreen(data: $0) } }
             .sheet(item: $typePicker) { request in
-                ObjectTypeSearchView(title: Loc.changeType, spaceId: data.spaceId, settings: .editorChangeType) { result in
+                ObjectTypeSearchView(title: Loc.changeType, spaceId: data.spaceId, settings: request.settings) { result in
                     typePicker = nil
-                    if case let .objectType(type) = result { request.onSelect(type) }
+                    request.onSelect(result)
                 }
             }
     }
@@ -66,14 +75,15 @@ struct LexicalEditorView: View {
             editProperty: { [output] document, property in output?.showRelationValueEditingView(document: document, relation: property) },
             showIconPicker: { [output] in output?.showIconPicker(document: $0) },
             showCoverPicker: { [output] in output?.showCoverPicker(document: $0) },
-            pickType: { typePicker = TypePickerRequest(onSelect: $0) }
+            pickType: { typePicker = TypePickerRequest(settings: $0, onSelect: $1) }
         )
     }
 }
 
 private struct TypePickerRequest: Identifiable {
     let id = UUID()
-    let onSelect: (ObjectType) -> Void
+    let settings: ObjectTypeSearchViewSettings
+    let onSelect: (TypeSelectionResult) -> Void
 }
 
 /// Screens the editor opens that belong to the app around it.
@@ -87,17 +97,18 @@ struct LexicalEditorRoutes {
     let editProperty: (any BaseDocumentProtocol, Property) -> Void
     let showIconPicker: (any BaseDocumentProtocol) -> Void
     let showCoverPicker: (any BaseDocumentProtocol) -> Void
-    let pickType: (@escaping (ObjectType) -> Void) -> Void
+    let pickType: (ObjectTypeSearchViewSettings, @escaping (TypeSelectionResult) -> Void) -> Void
 }
 
 private struct LexicalEditorRepresentable: UIViewControllerRepresentable {
     let data: EditorPageObject
     let chrome: LexicalEditorChrome
     let routes: LexicalEditorRoutes
+    let showHeader: Bool
     let safeArea: EdgeInsets
 
     func makeUIViewController(context: Context) -> LexicalEditorController {
-        LexicalEditorController(data: data, chrome: chrome, routes: routes)
+        LexicalEditorController(data: data, chrome: chrome, routes: routes, showHeader: showHeader)
     }
 
     func updateUIViewController(_ controller: LexicalEditorController, context: Context) {
@@ -130,6 +141,10 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
     private var pasteboardMiddleware: any PasteboardMiddlewareServiceProtocol
     @Injected(\.userDefaultsStorage)
     private var userDefaults: any UserDefaultsStorageProtocol
+    @Injected(\.bookmarkService)
+    private var bookmarkService: any BookmarkServiceProtocol
+    @Injected(\.objectTypeProvider)
+    private var objectTypeProvider: any ObjectTypeProviderProtocol
 
     private let data: EditorPageObject
     private let history = EditorHistoryPlugin()
@@ -137,6 +152,10 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
     private lazy var lexicalView = LexicalView(editorConfig: EditorConfig(theme: theme, plugins: [history]), featureFlags: FeatureFlags())
     private let chrome: LexicalEditorChrome
     private let routes: LexicalEditorRoutes
+    private let showHeader: Bool
+    private var typeSuggestions: ChangeTypeAccessoryViewModel?
+    /// True while the body is only what a type's template put there.
+    private var bodyIsTemplate = false
     private lazy var formatPanel = makeFormatPanel()
     private let numbers = ListNumbers()
     private let attachments = AttachmentPicker()
@@ -167,7 +186,7 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
     private var trigger: Trigger?
     /// The next typed "/" or "@" came from a button, so it opens its card even straight after a word.
     private var triggeredByButton = false
-    private var typeTitleWhenEditable = false
+    private var focusWhenEditable = false
     /// Where the caret goes once a middleware paste shows up in the page.
     private var caretAfterPaste: LexicalPageMapper.Caret?
     private var mentionSearch: Task<Void, Never>?
@@ -181,10 +200,11 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
 
     private var editor: Editor { lexicalView.editor }
 
-    init(data: EditorPageObject, chrome: LexicalEditorChrome, routes: LexicalEditorRoutes) {
+    init(data: EditorPageObject, chrome: LexicalEditorChrome, routes: LexicalEditorRoutes, showHeader: Bool) {
         self.data = data
         self.chrome = chrome
         self.routes = routes
+        self.showHeader = showHeader
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -352,12 +372,14 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
 
     private func titleDidChange() {
         guard let shadow, !applyingRemote, let current = currentPage(anchorId: shadow.anchorId), current != shadow else { return }
+        chrome.didEdit()
         scheduleFlush()
     }
 
     private func checkTitle() {
         guard canEdit else { return }
         header.isChecked.toggle()
+        chrome.didEdit()
         flush()
     }
 
@@ -1138,13 +1160,16 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
         guard let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
         let keyboard = max(0, view.bounds.maxY - view.convert(frame, from: nil).minY)
         // The ribbon floats on the keyboard, so the caret has to stay above both.
-        let overlap = keyboard > 0 ? keyboard + Self.ribbonHeight : 0
+        let bars = Self.ribbonHeight + (typeSuggestions == nil ? 0 : Self.typeRowHeight)
+        let overlap = keyboard > 0 ? keyboard + bars : 0
         lexicalView.textView.contentInset.bottom = overlap
         lexicalView.textView.verticalScrollIndicatorInsets.bottom = overlap
     }
 
     /// The ribbon's 56pt plus its 8pt gap above the keyboard.
     private static let ribbonHeight: CGFloat = 64
+    /// The type row's 52pt plus its 8pt gap above the ribbon.
+    private static let typeRowHeight: CGFloat = 60
 
     @objc private func flushNow() { flush() }
 
@@ -1200,7 +1225,9 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
         )
         show(page)
         shadow = page
-        typeTitleWhenEditable = isBlank(page)
+        if data.quickCapture { setUpTypeSuggestions(of: document) }
+        // Quick capture reopens a draft to keep writing, so it always brings the keyboard up.
+        focusWhenEditable = data.quickCapture || isBlank(page)
         updateEditable()
         #if DEBUG
         checkRoundTrip(page)
@@ -1210,7 +1237,11 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
 
     /// A new page opens ready to type its title, as a new note does in Notes.
     private func isBlank(_ page: FlatDocument) -> Bool {
-        (page.title?.text.isEmpty ?? true) && page.blocks.allSatisfy { !$0.kind.isOpaque && $0.text.isEmpty }
+        (page.title?.text.isEmpty ?? true) && hasEmptyBody(page)
+    }
+
+    private func hasEmptyBody(_ page: FlatDocument) -> Bool {
+        page.blocks.allSatisfy { !$0.kind.isOpaque && $0.text.isEmpty }
     }
 
     private func observeSyncStatus(of document: any BaseDocumentProtocol) {
@@ -1244,7 +1275,8 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
             return routes.editProperty(document, property)
         }
         guard document.permissions.canChangeType else { return }
-        routes.pickType { [objectActions] type in
+        routes.pickType(.editorChangeType) { [objectActions] selection in
+            guard case let .objectType(type) = selection else { return }
             Task {
                 try await objectActions.setObjectType(objectId: document.objectId, typeUniqueKey: type.uniqueKey)
                 guard document.details?.isSelectTemplate == true else { return }
@@ -1330,7 +1362,7 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
     /// Room for the status bar and the floating top bar above, and the home indicator and the capsule below. The
     /// text's top inset is the header's height.
     func setSafeArea(top: CGFloat, bottom: CGFloat) {
-        header.topInset = top + 60
+        header.topInset = top + (showHeader ? 60 : 8)
         let textView = lexicalView.textView
         textView.textContainerInset = UIEdgeInsets(top: textView.textContainerInset.top, left: 20, bottom: bottom + 80, right: 20)
         layoutHeader()
@@ -1353,14 +1385,18 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
         textView.isEditable = canEdit && !blockSelection.isActive
         header.isEditable = canEdit
         // A page's permissions can arrive after it's shown.
-        guard canEdit, typeTitleWhenEditable else { return }
-        typeTitleWhenEditable = false
-        if header.hasTitle {
+        guard canEdit, focusWhenEditable else { return }
+        focusWhenEditable = false
+        if header.hasTitle, shadow.map(hasEmptyBody) ?? true {
             header.focusTitleEnd()
         } else {
-            textView.becomeFirstResponder()
-            try? editor.update { _ = try (getRoot()?.getFirstChild() as? ElementNode)?.selectStart() }
+            focusBodyEnd()
         }
+    }
+
+    private func focusBodyEnd() {
+        lexicalView.textView.becomeFirstResponder()
+        try? editor.update { _ = try getRoot()?.selectEnd() }
     }
 
     /// The page just became read-only, so whatever was changing it closes.
@@ -1368,6 +1404,55 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
         closeCard()
         chrome.find.isReplacing = false
         run(.endEditing)
+    }
+
+    // MARK: Quick capture types
+
+    private func setUpTypeSuggestions(of document: any BaseDocumentProtocol) {
+        let types = ChangeTypeAccessoryViewModel(document: document, quickCapture: true)
+        types.onTypeSelected = { [weak self] in self?.selectType($0) }
+        typeSuggestions = types
+        chrome.typeSuggestions = HorizonalTypeListViewModel(
+            itemProvider: types,
+            onSearchTap: { [weak self] in
+                self?.routes.pickType(.quickCaptureObjectCreation) { self?.selectType($0) }
+            },
+            onPasteTap: { [weak self] in self?.selectType(.createFromPasteboard) }
+        )
+    }
+
+    private func selectType(_ selection: TypeSelectionResult) {
+        switch selection {
+        case let .objectType(type): changeType(to: type)
+        case .createFromPasteboard: createFromPasteboard()
+        }
+    }
+
+    private func changeType(to type: ObjectType) {
+        guard let document, let shadow, let page = currentPage(anchorId: shadow.anchorId) else { return }
+        // A template replaces the body, so it never goes over something the user wrote.
+        let takesTemplate = bodyIsTemplate || hasEmptyBody(page)
+        bodyIsTemplate = takesTemplate
+        Task { [objectActions] in
+            try await objectActions.setObjectType(objectId: document.objectId, typeUniqueKey: type.uniqueKey)
+            guard takesTemplate else { return }
+            try await objectActions.applyTemplate(objectId: document.objectId, templateId: type.defaultTemplateId)
+        }
+    }
+
+    /// A link makes the draft its bookmark; anything else is pasted at the end of the page.
+    private func createFromPasteboard() {
+        guard let document, canEdit else { return }
+        guard case let .url(url) = pasteboardHelper.pasteboardContent else {
+            focusBodyEnd()
+            editor.dispatchCommand(type: .paste, payload: UIPasteboard.general)
+            return
+        }
+        Task { [objectActions, objectTypeProvider, bookmarkService] in
+            let bookmark = try objectTypeProvider.objectType(uniqueKey: .bookmark, spaceId: document.spaceId)
+            try await objectActions.setObjectType(objectId: document.objectId, typeUniqueKey: bookmark.uniqueKey)
+            try await bookmarkService.fetchBookmarkContent(bookmarkId: document.objectId, url: url)
+        }
     }
 
     // MARK: Paste
@@ -1434,6 +1519,8 @@ final class LexicalEditorController: UIViewController, UIGestureRecognizerDelega
 
     private func editorDidUpdate(_ state: EditorState) {
         guard !applyingRemote, let shadow, let current = currentPage(anchorId: shadow.anchorId, state: state), current != shadow else { return }
+        chrome.didEdit()
+        bodyIsTemplate = false
         redrawIfNumbersChanged(current)
         // Typing waits a moment so a burst of keys goes out as one save; a new, moved or deleted block goes now.
         if current.hasSameShape(as: shadow) {

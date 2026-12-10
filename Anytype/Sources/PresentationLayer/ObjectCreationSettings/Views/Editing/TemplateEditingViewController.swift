@@ -1,5 +1,6 @@
 import UIKit
 import SwiftUI
+import AnytypeCore
 
 final class TemplateEditingViewController: UIViewController {
     private let titleLabel = UILabel()
@@ -7,6 +8,7 @@ final class TemplateEditingViewController: UIViewController {
     private let onSelectTemplateTap: (() -> Void)?
     private let objectId: String
     private let spaceId: String
+    private let chrome: LexicalEditorChrome
     private weak var output: (any ObjectSettingsCoordinatorOutput)?
     private var settingsMenuView: UIView?
     
@@ -31,12 +33,14 @@ final class TemplateEditingViewController: UIViewController {
         editorViewController: UIViewController,
         objectId: String,
         spaceId: String,
+        chrome: LexicalEditorChrome,
         output: any ObjectSettingsCoordinatorOutput,
         onSelectTemplateTap: (() -> Void)?
     ) {
         self.editorViewController = editorViewController
         self.objectId = objectId
         self.spaceId = spaceId
+        self.chrome = chrome
         self.output = output
         self.onSelectTemplateTap = onSelectTemplateTap
         
@@ -64,7 +68,14 @@ final class TemplateEditingViewController: UIViewController {
         titleLabel.textColor = .Text.primary
 
         if let output {
-            let menuContainer = ObjectSettingsMenuContainer(objectId: objectId, spaceId: spaceId, output: output)
+            let menuContainer = ObjectSettingsMenuContainer(objectId: objectId, spaceId: spaceId, output: output) {
+                Image(asset: .X24.more)
+                    .foregroundStyle(Color.Text.primary)
+            } additionalMenuItems: { [chrome] in
+                if FeatureFlags.lexicalEditor {
+                    LexicalMenuItems(chrome: chrome)
+                }
+            }
             let hostingController = UIHostingController(rootView: menuContainer)
             hostingController.view.backgroundColor = .clear
             self.settingsMenuView = hostingController.view

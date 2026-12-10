@@ -76,6 +76,10 @@ final class LexicalEditorChrome {
     var isPickingBlockStyle = false
     var find = FindState()
     var noteFont = NoteFontState()
+    /// Quick capture's row of types above the ribbon.
+    var typeSuggestions: HorizonalTypeListViewModel?
+    /// The user changed the page, which quick capture keeps track of.
+    @ObservationIgnored var didEdit: () -> Void = {}
     @ObservationIgnored var run: (EditorCommand) -> Void = { _ in }
 }
 

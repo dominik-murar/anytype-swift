@@ -49,6 +49,7 @@ final class QuickCaptureCoordinatorViewModel {
     var syncStatusData: SyncStatusData?
     var syncStatusSpaceId: StringIdentifiable?
     var undoRedoObjectId: StringIdentifiable?
+    private(set) var editorChrome = LexicalEditorChrome()
 
     @ObservationIgnored
     var dismiss: DismissAction?
@@ -467,6 +468,9 @@ final class QuickCaptureCoordinatorViewModel {
 
     private func setupDraft(details: ObjectDetails, spaceId: String) {
         resetDraftState()
+        // The new editor isn't the controller the notifications below look for, so it reports edits itself.
+        editorChrome = LexicalEditorChrome()
+        editorChrome.didEdit = { [weak self] in self?.onUserInput() }
         spaceView = findSpaceView(spaceId: spaceId)
         document = openDocumentProvider.document(objectId: details.id, spaceId: spaceId)
         // First guess from the search details; the content subscription refines it
