@@ -160,14 +160,14 @@ enum BlockAppearance {
 /// What is drawn for a block. Stored on its text as "kind|blockId": the id keeps each block's attribute run
 /// separate, so a block with line breaks gets one marker and two neighbouring quotes get two bars.
 enum Marker: Equatable {
-    case bullet, number, checkbox(Bool), toggle, quote, callout, code
+    case bullet, number, checkbox(Bool), quote, callout, code
 
+    /// Legacy toggles look like bullets and toggle headings like headings: any block folds, so they need no marker.
     init?(style: BlockText.Style, checked: Bool) {
         switch style {
-        case .bulleted: self = .bullet
+        case .bulleted, .toggle: self = .bullet
         case .numbered: self = .number
         case .checkbox: self = .checkbox(checked)
-        case .toggle, .toggleHeader, .toggleHeader2, .toggleHeader3: self = .toggle
         case .quote: self = .quote
         case .callout: self = .callout
         case .code: self = .code
@@ -182,7 +182,6 @@ enum Marker: Equatable {
         case "number": self = .number
         case "checkbox": self = .checkbox(false)
         case "checked": self = .checkbox(true)
-        case "toggle": self = .toggle
         case "quote": self = .quote
         case "callout": self = .callout
         case "code": self = .code
@@ -199,7 +198,6 @@ enum Marker: Equatable {
         case .bullet: "bullet"
         case .number: "number"
         case let .checkbox(checked): checked ? "checked" : "checkbox"
-        case .toggle: "toggle"
         case .quote: "quote"
         case .callout: "callout"
         case .code: "code"
@@ -210,7 +208,7 @@ enum Marker: Equatable {
     var padding: CGFloat {
         switch self {
         case .checkbox: 30
-        case .bullet, .number, .toggle: 26
+        case .bullet, .number: 26
         case .quote: 16
         case .callout, .code: 12
         }
@@ -221,7 +219,7 @@ enum Marker: Equatable {
         case .bullet: "•"
         case .number: "\(numbers[blockId])."
         case .checkbox: nil
-        case .toggle, .quote, .callout, .code: nil
+        case .quote, .callout, .code: nil
         }
     }
 }

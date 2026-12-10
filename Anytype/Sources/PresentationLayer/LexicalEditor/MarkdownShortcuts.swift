@@ -3,8 +3,9 @@ import BlockSync
 import Services
 
 /// Markdown typed as you go. At a block's start, `## ` makes a heading, `- ` a bullet, `1. ` a numbered item,
-/// `[] ` a checkbox and so on (the old editor's set). Inside the text, closing `**bold**`, `*italic*`,
-/// `__underline__`, `~~strike~~` or `` `code` `` turns it into that format.
+/// `[] ` a checkbox and so on: the old editor's set without toggles, with `> ` a quote as in Markdown.
+/// Inside the text, closing `**bold**`, `*italic*`, `__underline__`, `~~strike~~` or `` `code` `` turns it into
+/// that format.
 enum MarkdownShortcuts {
     static func register(on editor: Editor) {
         _ = editor.registerCommand(type: .insertText, listener: { [weak editor] payload in
@@ -38,13 +39,11 @@ enum MarkdownShortcuts {
     private static let blockShortcuts: [String: BlockShortcut] = {
         var shortcuts: [String: BlockShortcut] = [
             "#": .style(.header), "##": .style(.header2), "###": .style(.header3),
-            "#>": .style(.toggleHeader), "##>": .style(.toggleHeader2), "###>": .style(.toggleHeader3),
             "[]": .style(.checkbox), "[ ]": .style(.checkbox), "[x]": .style(.checkbox, checked: true), "[X]": .style(.checkbox, checked: true),
-            ">": .style(.toggle),
             "---": .divider, "—-": .divider,
         ]
         for prefix in ["-", "*", "+", "•"] { shortcuts[prefix] = .style(.bulleted) }
-        for prefix in ["\"", "'", "“", "‘", "«"] { shortcuts[prefix] = .style(.quote) }
+        for prefix in [">", "\"", "'", "“", "‘", "«"] { shortcuts[prefix] = .style(.quote) }
         for prefix in ["```", "\"\"\"", "'''"] { shortcuts[prefix] = .style(.code) }
         return shortcuts
     }()

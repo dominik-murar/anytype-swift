@@ -28,11 +28,9 @@ enum BlockFolding {
         }
     }
 
-    /// Whether a block starts folded: what was last chosen on this device. Toggle blocks start closed, as in
-    /// the old editor.
+    /// Whether a block starts folded: what was last chosen in this session.
     static func isMarkedFolded(_ block: FlatBlock) -> Bool {
-        let toggled = ToggleStorage.shared.isToggled(blockId: block.id)
-        return block.textStyle?.isToggle == true ? !toggled : toggled
+        ToggleStorage.shared.isToggled(blockId: block.id)
     }
 
     /// Undo and redo bring folds back and forth without going through `toggle`.
@@ -120,13 +118,6 @@ extension BlockText.Style {
         case .header3, .toggleHeader3: 3
         case .header4: 4
         default: nil
-        }
-    }
-
-    var isToggle: Bool {
-        switch self {
-        case .toggle, .toggleHeader, .toggleHeader2, .toggleHeader3: true
-        default: false
         }
     }
 }
